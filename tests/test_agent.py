@@ -52,6 +52,8 @@ def test_compose_full_song_creates_project_with_render() -> None:
 
     assert response.project.spec.genre
     assert response.project.lyrics is not None
+    assert response.project.score is not None
+    assert response.project.score.measures
     assert response.project.latest_render is not None
     assert response.project.latest_render.status.value == "SUCCESS"
 
@@ -68,6 +70,7 @@ def test_compose_instrumental_skips_lyrics() -> None:
     )
 
     assert response.project.lyrics is None
+    assert response.project.score is not None
     assert response.project.latest_render is not None
 
 
@@ -160,3 +163,23 @@ def test_extend_track_returns_extended_render() -> None:
 
     assert extended.project.latest_render is not None
     assert extended.project.latest_render.raw_response["continue_at_seconds"] == 60
+    assert extended.project.score is not None
+
+
+def test_ensure_project_score_regenerates_missing_score() -> None:
+    agent = build_agent()
+    created = agent.compose(
+        CompositionRequest(
+            idea="Write a reflective pop ballad.",
+            mode=SongMode.full_song,
+            render=False,
+        )
+    )
+
+    created.project.score = None
+    agent.store.save(created.project)
+
+    refreshed = agent.ensure_project_score(created.project.project_id)
+
+    assert refreshed.score is not None
+    assert refreshed.score.measures

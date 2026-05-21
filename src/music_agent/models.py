@@ -84,6 +84,32 @@ class ArrangementPlan(BaseModel):
     sections: list[str] = Field(default_factory=list)
 
 
+class ScoreNote(BaseModel):
+    pitch: str | None = None
+    duration_beats: float = 1.0
+    lyric: str | None = None
+
+
+class ScoreMeasure(BaseModel):
+    number: int
+    section: SongSection | None = None
+    chord: str | None = None
+    notes: list[ScoreNote] = Field(default_factory=list)
+
+
+class ScoreDraft(BaseModel):
+    title: str
+    key: str = "C Major"
+    tempo_bpm: int = 100
+    time_signature_numerator: int = 4
+    time_signature_denominator: int = 4
+    measures: list[ScoreMeasure] = Field(default_factory=list)
+    source_note: str = (
+        "Reference lead sheet generated from the creative brief. "
+        "Use it as a starting point rather than an exact transcription of the rendered audio."
+    )
+
+
 class RenderArtifact(BaseModel):
     audio_id: str
     title: str
@@ -193,6 +219,7 @@ class CompositionProject(BaseModel):
     spec: SongSpec
     lyrics: LyricsDraft | None = None
     arrangement: ArrangementPlan
+    score: ScoreDraft | None = None
     latest_render: RenderResult | None = None
     revision_history: list[str] = Field(default_factory=list)
 

@@ -142,6 +142,60 @@ def test_download_lyrics_endpoint() -> None:
     assert "[Verse]" in response.text
 
 
+def test_download_score_endpoint() -> None:
+    client = build_test_client()
+    created = client.post(
+        "/v1/compose",
+        json={
+            "idea": "鍋氫竴棣栧笇鏈涙劅鐨勪腑鏂囨祦琛屾瓕",
+            "mode": "full_song",
+            "render": False,
+        },
+    )
+    project_id = created.json()["project"]["project_id"]
+
+    response = client.get(f"/v1/projects/{project_id}/score.musicxml")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/vnd.recordare.musicxml+xml")
+    assert "attachment; filename=" in response.headers["content-disposition"]
+    assert "<score-partwise" in response.text
+    assert "<work-title>" in response.text
+
+
+def test_download_score_endpoint_regenerates_missing_score() -> None:
+    app: FastAPI = create_app()
+    agent = MusicCreationAgent(
+        settings=Settings(MUSIC_AGENT_USE_MOCKS=True, SUNO_CALLBACK_URL="https://example.test/callback"),
+        llm_provider=MockLLMProvider(),
+        music_provider=MockMusicProvider(),
+    )
+    app.dependency_overrides[get_agent] = lambda: agent
+    client = TestClient(app)
+
+    created = client.post(
+        "/v1/compose",
+        json={
+            "idea": "Write a hopeful piano pop track.",
+            "mode": "full_song",
+            "render": False,
+        },
+    )
+    project_id = created.json()["project"]["project_id"]
+    project = agent.get_project(project_id)
+    assert project is not None
+    project.score = None
+    agent.store.save(project)
+
+    response = client.get(f"/v1/projects/{project_id}/score.musicxml")
+
+    assert response.status_code == 200
+    assert "<score-partwise" in response.text
+    refreshed = agent.get_project(project_id)
+    assert refreshed is not None
+    assert refreshed.score is not None
+
+
 def test_download_audio_endpoint() -> None:
     client = build_test_client()
     created = client.post(
