@@ -22,6 +22,7 @@ from music_agent.models import (
     SectionReplaceRequest,
 )
 from music_agent.providers import build_providers
+from music_agent.score_export import render_musicxml
 
 
 @lru_cache
@@ -99,6 +100,28 @@ def create_app() -> FastAPI:
         return Response(
             content=lyrics_text,
             media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    @app.get("/v1/projects/{project_id}/score.musicxml", include_in_schema=False)
+    def download_score(
+        project_id: str,
+        agent: MusicCreationAgent = Depends(get_agent),
+    ) -> Response:
+        try:
+            project = agent.ensure_project_score(project_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Project not found.") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        if not project.score or not project.score.measures:
+            raise HTTPException(status_code=400, detail="This project does not have exportable score data.")
+
+        filename = _safe_filename(project.arrangement.title or project.project_id, fallback=project.project_id, extension="musicxml")
+        return Response(
+            content=render_musicxml(project.score),
+            media_type="application/vnd.recordare.musicxml+xml; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 

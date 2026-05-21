@@ -20,6 +20,7 @@ const elements = {
   specVocal: document.getElementById("spec-vocal"),
   lyricsHook: document.getElementById("lyrics-hook"),
   lyricsDownloadBtn: document.getElementById("lyrics-download-btn"),
+  scoreDownloadBtn: document.getElementById("score-download-btn"),
   lyricsContent: document.getElementById("lyrics-content"),
   arrangementStyle: document.getElementById("arrangement-style"),
   arrangementContent: document.getElementById("arrangement-content"),
@@ -301,6 +302,16 @@ function renderProject(project) {
     elements.lyricsDownloadBtn.href = "#";
     elements.lyricsDownloadBtn.classList.add("is-disabled-link");
     elements.lyricsDownloadBtn.setAttribute("aria-disabled", "true");
+  }
+
+  if (project.project_id) {
+    elements.scoreDownloadBtn.href = `/v1/projects/${project.project_id}/score.musicxml`;
+    elements.scoreDownloadBtn.classList.remove("is-disabled-link");
+    elements.scoreDownloadBtn.removeAttribute("aria-disabled");
+  } else {
+    elements.scoreDownloadBtn.href = "#";
+    elements.scoreDownloadBtn.classList.add("is-disabled-link");
+    elements.scoreDownloadBtn.setAttribute("aria-disabled", "true");
   }
 
   renderLyrics(project.lyrics);

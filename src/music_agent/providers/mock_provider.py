@@ -89,6 +89,103 @@ class MockLLMProvider(LLMProvider):
                 "audio_weight": 0.6,
                 "sections": ["intro", "verse", "pre-chorus", "chorus", "verse", "chorus", "bridge", "final chorus", "outro"],
             }
+        elif name == "ScoreDraft":
+            data = {
+                "title": "Keep the Dawn",
+                "key": "A Major",
+                "tempo_bpm": 96,
+                "time_signature_numerator": 4,
+                "time_signature_denominator": 4,
+                "source_note": "Reference lead sheet generated from the creative brief.",
+                "measures": [
+                    {
+                        "number": 1,
+                        "section": "verse",
+                        "chord": "A",
+                        "notes": [
+                            {"pitch": "A4", "duration_beats": 1, "lyric": "When"},
+                            {"pitch": "C#5", "duration_beats": 1, "lyric": "the"},
+                            {"pitch": "B4", "duration_beats": 1, "lyric": "night"},
+                            {"pitch": "A4", "duration_beats": 1, "lyric": "breaks"},
+                        ],
+                    },
+                    {
+                        "number": 2,
+                        "section": "verse",
+                        "chord": "F#m",
+                        "notes": [
+                            {"pitch": "A4", "duration_beats": 1, "lyric": "I"},
+                            {"pitch": "B4", "duration_beats": 1, "lyric": "still"},
+                            {"pitch": "C#5", "duration_beats": 1, "lyric": "keep"},
+                            {"pitch": "E5", "duration_beats": 1, "lyric": "you"},
+                        ],
+                    },
+                    {
+                        "number": 3,
+                        "section": "pre_chorus",
+                        "chord": "D",
+                        "notes": [
+                            {"pitch": "F#4", "duration_beats": 1, "lyric": "Soft"},
+                            {"pitch": "A4", "duration_beats": 1, "lyric": "rain"},
+                            {"pitch": "B4", "duration_beats": 1, "lyric": "on"},
+                            {"pitch": "A4", "duration_beats": 1, "lyric": "glass"},
+                        ],
+                    },
+                    {
+                        "number": 4,
+                        "section": "pre_chorus",
+                        "chord": "E",
+                        "notes": [
+                            {"pitch": "G#4", "duration_beats": 1, "lyric": "pulls"},
+                            {"pitch": "B4", "duration_beats": 1, "lyric": "me"},
+                            {"pitch": "C#5", "duration_beats": 1, "lyric": "to"},
+                            {"pitch": "B4", "duration_beats": 1, "lyric": "dawn"},
+                        ],
+                    },
+                    {
+                        "number": 5,
+                        "section": "chorus",
+                        "chord": "A",
+                        "notes": [
+                            {"pitch": "C#5", "duration_beats": 1, "lyric": "I"},
+                            {"pitch": "E5", "duration_beats": 1, "lyric": "keep"},
+                            {"pitch": "F#5", "duration_beats": 1, "lyric": "the"},
+                            {"pitch": "E5", "duration_beats": 1, "lyric": "dawn"},
+                        ],
+                    },
+                    {
+                        "number": 6,
+                        "section": "chorus",
+                        "chord": "E",
+                        "notes": [
+                            {"pitch": "D5", "duration_beats": 1, "lyric": "even"},
+                            {"pitch": "C#5", "duration_beats": 1, "lyric": "when"},
+                            {"pitch": "B4", "duration_beats": 1, "lyric": "the"},
+                            {"pitch": "A4", "duration_beats": 1, "lyric": "night"},
+                        ],
+                    },
+                    {
+                        "number": 7,
+                        "section": "chorus",
+                        "chord": "F#m7",
+                        "notes": [
+                            {"pitch": "A4", "duration_beats": 1, "lyric": "still"},
+                            {"pitch": "B4", "duration_beats": 1, "lyric": "knows"},
+                            {"pitch": "C#5", "duration_beats": 1, "lyric": "your"},
+                            {"pitch": "E5", "duration_beats": 1, "lyric": "name"},
+                        ],
+                    },
+                    {
+                        "number": 8,
+                        "section": "outro",
+                        "chord": "D",
+                        "notes": [
+                            {"pitch": "D5", "duration_beats": 2, "lyric": "a-"},
+                            {"pitch": "C#5", "duration_beats": 2, "lyric": "gain"},
+                        ],
+                    },
+                ],
+            }
         elif name == "PlanningDraft":
             plan = PlanningDraft(
                 summary="A bittersweet but hopeful Mandopop concept with a cinematic chorus lift.",

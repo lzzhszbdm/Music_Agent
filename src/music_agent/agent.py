@@ -15,6 +15,7 @@ from music_agent.models import (
     PlanningResponse,
     RenderResult,
     RevisionRequest,
+    ScoreDraft,
     SectionReplaceRequest,
     SongMode,
     SongSpec,
@@ -25,6 +26,7 @@ from music_agent.prompts import (
     LYRICS_SYSTEM_PROMPT,
     PLANNING_SYSTEM_PROMPT,
     REVISION_SYSTEM_PROMPT,
+    SCORE_SYSTEM_PROMPT,
 )
 from music_agent.providers.base import LLMProvider, MusicProvider
 from music_agent.store import InMemoryProjectStore
@@ -59,17 +61,26 @@ class MusicCreationAgent:
         return PlanningResponse(plan=plan, message="Planning options prepared successfully.")
 
     def compose(self, request: CompositionRequest) -> CompositionResponse:
+        project_mode = SongMode.instrumental if request.force_instrumental else request.mode
         spec = self.intent_parser(request)
         lyrics = None if self._skip_lyrics(request.mode, request.force_instrumental) else self.lyric_writer(request, spec)
         arrangement = self.arrangement_planner(request, spec, lyrics)
+        score = self.score_planner(
+            original_idea=request.idea,
+            mode=project_mode,
+            spec=spec,
+            lyrics=lyrics,
+            arrangement=arrangement,
+        )
         render_result = self.render_track(request, arrangement, lyrics) if request.render and request.mode != SongMode.lyrics_only else None
 
         project = CompositionProject(
             original_idea=request.idea,
-            mode=SongMode.instrumental if request.force_instrumental else request.mode,
+            mode=project_mode,
             spec=spec,
             lyrics=lyrics,
             arrangement=arrangement,
+            score=score,
             latest_render=render_result,
         )
         self.store.save(project)
@@ -120,6 +131,13 @@ class MusicCreationAgent:
         project.spec = revised_spec
         project.lyrics = revised_lyrics
         project.arrangement = revised_arrangement
+        project.score = self.score_planner(
+            original_idea=project.original_idea,
+            mode=project.mode,
+            spec=project.spec,
+            lyrics=project.lyrics,
+            arrangement=project.arrangement,
+        )
         project.revision_history.append(request.feedback)
         project.touch()
 
@@ -137,6 +155,24 @@ class MusicCreationAgent:
 
     def get_project(self, project_id: str) -> CompositionProject | None:
         return self.store.get(project_id)
+
+    def ensure_project_score(self, project_id: str) -> CompositionProject:
+        project = self.store.get(project_id)
+        if not project:
+            raise KeyError(project_id)
+
+        if project.score is None:
+            project.score = self.score_planner(
+                original_idea=project.original_idea,
+                mode=project.mode,
+                spec=project.spec,
+                lyrics=project.lyrics,
+                arrangement=project.arrangement,
+            )
+            project.touch()
+            self.store.save(project)
+
+        return project
 
     def get_render_status(self, task_id: str) -> RenderResult:
         return self.music_provider.get_render_status(task_id)
@@ -160,6 +196,13 @@ class MusicCreationAgent:
             schema=ArrangementPlan,
         )
         project.arrangement = revised_arrangement
+        project.score = self.score_planner(
+            original_idea=project.original_idea,
+            mode=project.mode,
+            spec=project.spec,
+            lyrics=project.lyrics,
+            arrangement=project.arrangement,
+        )
         project.revision_history.append(f"[replace-section] {request.feedback}")
         project.latest_render = self.music_provider.replace_section(
             task_id=project.latest_render.task_id,
@@ -190,6 +233,13 @@ class MusicCreationAgent:
             schema=ArrangementPlan,
         )
         project.arrangement = revised_arrangement
+        project.score = self.score_planner(
+            original_idea=project.original_idea,
+            mode=project.mode,
+            spec=project.spec,
+            lyrics=project.lyrics,
+            arrangement=project.arrangement,
+        )
         project.revision_history.append(f"[extend] {request.feedback}")
         project.latest_render = self.music_provider.extend_track(
             audio_id=base_artifact.audio_id,
@@ -242,6 +292,35 @@ class MusicCreationAgent:
         if request.custom_title:
             arrangement.title = request.custom_title
         return arrangement
+
+    def score_planner(
+        self,
+        *,
+        original_idea: str,
+        mode: SongMode,
+        spec: SongSpec,
+        lyrics: LyricsDraft | None,
+        arrangement: ArrangementPlan,
+    ) -> ScoreDraft:
+        lyric_payload = lyrics.selected.model_dump(mode="json") if lyrics else None
+        score = self.llm_provider.generate_structured(
+            system_prompt=SCORE_SYSTEM_PROMPT,
+            user_prompt=(
+                "Create a compact reference lead sheet for the following composition.\n"
+                f"Original idea: {original_idea}\n"
+                f"Mode: {mode.value}\n"
+                f"Spec: {json.dumps(spec.model_dump(mode='json'), ensure_ascii=False)}\n"
+                f"Selected lyrics: {json.dumps(lyric_payload, ensure_ascii=False)}\n"
+                f"Arrangement: {json.dumps(arrangement.model_dump(mode='json'), ensure_ascii=False)}"
+            ),
+            schema=ScoreDraft,
+        )
+        score.title = arrangement.title or score.title
+        if not score.key:
+            score.key = spec.key
+        if not score.tempo_bpm:
+            score.tempo_bpm = spec.tempo_bpm
+        return score
 
     def render_track(self, request: CompositionRequest, arrangement: ArrangementPlan, lyrics: LyricsDraft | None) -> RenderResult:
         render_mode = SongMode.instrumental if request.force_instrumental else request.mode
