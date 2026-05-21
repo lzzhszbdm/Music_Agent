@@ -172,6 +172,11 @@ class ExtendTrackRequest(BaseModel):
     wait_for_render: bool = False
 
 
+class ProjectRenderRequest(BaseModel):
+    mode: SongMode = SongMode.full_song
+    wait_for_render: bool = False
+
+
 class PlanningRequest(BaseModel):
     idea: str
     language_hint: str = "zh-CN"

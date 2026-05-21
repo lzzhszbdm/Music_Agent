@@ -4,6 +4,7 @@ from music_agent.models import (
     CompositionRequest,
     ExtendTrackRequest,
     PlanningRequest,
+    ProjectRenderRequest,
     RevisionRequest,
     SectionReplaceRequest,
     SongMode,
@@ -92,6 +93,28 @@ def test_revision_preserves_project_and_appends_feedback() -> None:
     assert revised.project.project_id == created.project.project_id
     assert revised.project.revision_history[-1] == feedback
     assert revised.project.arrangement.title
+
+
+def test_render_project_allows_lyrics_first_flow_to_continue() -> None:
+    agent = build_agent()
+    created = agent.compose(
+        CompositionRequest(
+            idea="先写一版中文歌词，确认方向以后再出歌。",
+            mode=SongMode.lyrics_only,
+            render=False,
+        )
+    )
+
+    rendered = agent.render_project(
+        created.project.project_id,
+        ProjectRenderRequest(
+            mode=SongMode.full_song,
+            wait_for_render=False,
+        ),
+    )
+
+    assert rendered.project.latest_render is not None
+    assert rendered.project.mode == SongMode.full_song
 
 
 def test_replace_section_uses_existing_render() -> None:

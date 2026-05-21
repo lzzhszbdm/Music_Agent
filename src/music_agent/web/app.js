@@ -5,6 +5,7 @@ const state = {
 
 const elements = {
   planForm: document.getElementById("plan-form"),
+  renderProjectForm: document.getElementById("render-project-form"),
   reviseForm: document.getElementById("revise-form"),
   extendForm: document.getElementById("extend-form"),
   replaceForm: document.getElementById("replace-form"),
@@ -43,6 +44,8 @@ const elements = {
   idea: document.getElementById("idea"),
   languageHint: document.getElementById("language_hint"),
   references: document.getElementById("references"),
+  projectRenderMode: document.getElementById("project-render-mode"),
+  projectRenderWaitMode: document.getElementById("project-render-wait-mode"),
 };
 
 function setMessage(text, tone = "default") {
@@ -293,6 +296,10 @@ function renderProject(project) {
   elements.specKey.textContent = project.spec?.key || "-";
   elements.specVocal.textContent = project.spec?.vocal_style || (project.mode === "instrumental" ? "Instrumental" : "-");
 
+  if (elements.projectRenderMode) {
+    elements.projectRenderMode.value = project.mode === "instrumental" ? "instrumental" : "full_song";
+  }
+
   if (project.project_id && project.lyrics?.candidates?.length) {
     elements.lyricsDownloadBtn.href = `/v1/projects/${project.project_id}/lyrics.txt`;
     elements.lyricsDownloadBtn.classList.remove("is-disabled-link");
@@ -310,6 +317,28 @@ function renderProject(project) {
   if (artifact?.audio_id) {
     document.getElementById("extend-audio-id").placeholder = artifact.audio_id;
     document.getElementById("replace-audio-id").placeholder = artifact.audio_id;
+  }
+}
+
+async function handleRenderProject(event) {
+  event.preventDefault();
+  const submit = event.submitter || elements.renderProjectForm.querySelector('button[type="submit"]');
+  try {
+    submit.disabled = true;
+    setMessage("正在基于当前确认好的歌词和编曲方案发起正式生成。", "loading");
+    const data = await apiRequest(`${projectEndpoint()}/render`, {
+      method: "POST",
+      body: JSON.stringify({
+        mode: elements.projectRenderMode.value,
+        wait_for_render: elements.projectRenderWaitMode.value === "sync",
+      }),
+    });
+    renderProject(data.project);
+    setMessage(data.message || "曲目生成任务已发起。", "success");
+  } catch (error) {
+    setMessage(error.message, "error");
+  } finally {
+    submit.disabled = false;
   }
 }
 
@@ -590,6 +619,7 @@ async function loadProject() {
 }
 
 elements.planForm.addEventListener("submit", handlePlan);
+elements.renderProjectForm.addEventListener("submit", handleRenderProject);
 elements.reviewPlanBtn.addEventListener("click", handleReviewPlan);
 elements.resetPlanBtn.addEventListener("click", resetPlanWorkspace);
 elements.generateFromPlanBtn.addEventListener("click", handleGenerateFromPlan);

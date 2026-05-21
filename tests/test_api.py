@@ -71,6 +71,32 @@ def test_compose_endpoint_returns_project() -> None:
     assert payload["project"]["arrangement"]["title"]
 
 
+def test_render_project_endpoint_supports_lyrics_first_projects() -> None:
+    client = build_test_client()
+    created = client.post(
+        "/v1/compose",
+        json={
+            "idea": "先确认歌词，再生成完整歌曲。",
+            "mode": "lyrics_only",
+            "render": False,
+        },
+    )
+    project_id = created.json()["project"]["project_id"]
+
+    response = client.post(
+        f"/v1/projects/{project_id}/render",
+        json={
+            "mode": "full_song",
+            "wait_for_render": False,
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["project"]["latest_render"]["task_id"]
+    assert payload["project"]["mode"] == "full_song"
+
+
 def test_replace_section_endpoint() -> None:
     client = build_test_client()
     created = client.post(

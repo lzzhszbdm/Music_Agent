@@ -13,6 +13,7 @@ from music_agent.models import (
     PlanningDraft,
     PlanningRequest,
     PlanningResponse,
+    ProjectRenderRequest,
     RenderResult,
     RevisionRequest,
     SectionReplaceRequest,
@@ -140,6 +141,27 @@ class MusicCreationAgent:
 
     def get_render_status(self, task_id: str) -> RenderResult:
         return self.music_provider.get_render_status(task_id)
+
+    def render_project(self, project_id: str, request: ProjectRenderRequest) -> CompositionResponse:
+        project = self.store.get(project_id)
+        if not project:
+            raise KeyError(project_id)
+        if request.mode == SongMode.lyrics_only:
+            raise ValueError("Render mode must be full_song or instrumental.")
+        if request.mode == SongMode.full_song and not project.lyrics:
+            raise ValueError("This project does not have lyrics yet. Add lyrics first or render as instrumental.")
+
+        project.mode = request.mode
+        project.latest_render = self.music_provider.render(
+            arrangement=project.arrangement,
+            lyrics_text=None if request.mode == SongMode.instrumental else self._lyrics_text(project.lyrics),
+            mode=request.mode,
+            callback_url=self.settings.suno_callback_url,
+            wait_for_completion=request.wait_for_render,
+        )
+        project.touch()
+        self.store.save(project)
+        return CompositionResponse(project=project, message="Track render requested successfully.")
 
     def replace_section(self, project_id: str, request: SectionReplaceRequest) -> CompositionResponse:
         project = self.store.get(project_id)

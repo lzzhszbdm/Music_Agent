@@ -249,6 +249,35 @@
     <section class="shell control-bay">
       <article class="panel micro-panel">
         <div class="panel-head compact-head">
+          <p class="panel-kicker">Render Gate</p>
+          <h2>从当前歌词生成曲目</h2>
+        </div>
+        <form id="render-project-form" class="stack">
+          <p class="callout">
+            如果你刚才选择了“先出歌词”或“只先做规划”，就在这里把当前项目正式送去生成曲目。
+          </p>
+          <div class="grid-two">
+            <label class="field">
+              <span>生成模式</span>
+              <select id="project-render-mode">
+                <option value="full_song">完整歌曲</option>
+                <option value="instrumental">纯伴奏</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>等待策略</span>
+              <select id="project-render-wait-mode">
+                <option value="async">立即返回任务</option>
+                <option value="sync">等待渲染完成</option>
+              </select>
+            </label>
+          </div>
+          <button type="submit" class="button button-primary">基于当前项目生成曲目</button>
+        </form>
+      </article>
+
+      <article class="panel micro-panel">
+        <div class="panel-head compact-head">
           <p class="panel-kicker">Revision Bay</p>
           <h2>整体修订</h2>
         </div>

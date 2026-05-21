@@ -17,6 +17,7 @@ from music_agent.models import (
     ExtendTrackRequest,
     PlanningRequest,
     PlanningResponse,
+    ProjectRenderRequest,
     RenderResult,
     RevisionRequest,
     SectionReplaceRequest,
@@ -81,6 +82,19 @@ def create_app() -> FastAPI:
         if not project:
             raise HTTPException(status_code=404, detail="Project not found.")
         return CompositionResponse(project=project, message="Project loaded successfully.")
+
+    @app.post("/v1/projects/{project_id}/render", response_model=CompositionResponse)
+    def render_project(
+        project_id: str,
+        request: ProjectRenderRequest,
+        agent: MusicCreationAgent = Depends(get_agent),
+    ) -> CompositionResponse:
+        try:
+            return agent.render_project(project_id, request)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Project not found.") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/v1/projects/{project_id}/lyrics.txt", include_in_schema=False)
     def download_lyrics(
