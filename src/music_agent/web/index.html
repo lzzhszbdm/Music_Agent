@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Music Agent Studio</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="page-noise"></div>
+    <div class="page-grid"></div>
+
+    <header class="hero shell">
+      <div class="hero-copy">
+        <p class="eyebrow">Music Agent Studio</p>
+        <h1>先锁定需求，再动用音乐生成预算。</h1>
+        <p class="lede">
+          这次不是一上来就点生成。我们先把风格、情绪、人声和编曲重点确认清楚，再决定是否调用
+          Suno，这样把试错尽量留在低成本阶段。
+        </p>
+        <div class="hero-badges">
+          <span>计划模式</span>
+          <span>需求确认</span>
+          <span>单次渲染优先</span>
+          <span>可继续修改</span>
+        </div>
+      </div>
+
+      <aside class="hero-sleeve" aria-label="Album preview">
+        <div class="sleeve-art">
+          <div class="vinyl-ring ring-one"></div>
+          <div class="vinyl-ring ring-two"></div>
+          <div class="vinyl-center"></div>
+          <div class="sleeve-glow"></div>
+        </div>
+        <div class="sleeve-meta">
+          <p class="sleeve-label">Live Preview</p>
+          <h2 id="preview-title">未命名作品</h2>
+          <p id="preview-subtitle">先输入一个想法，右侧会开始出现这首歌的制作方向和生成结果。</p>
+          <div class="wave-band" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span><span></span>
+          </div>
+        </div>
+      </aside>
+    </header>
+
+    <main class="shell studio-layout">
+      <section class="panel composer-panel">
+        <div class="panel-head">
+          <p class="panel-kicker">Plan Mode</p>
+          <h2>先做需求规划</h2>
+        </div>
+
+        <form id="plan-form" class="stack">
+          <label class="field field-idea">
+            <span>你的歌曲想法</span>
+            <textarea
+              id="idea"
+              name="idea"
+              rows="7"
+              placeholder="比如：一首失恋但带希望感的中文流行歌，女声，钢琴加鼓点，副歌要很抓耳，像电影片尾。"
+              required
+            ></textarea>
+          </label>
+
+          <div class="grid-two">
+            <label class="field">
+              <span>语言提示</span>
+              <select id="language_hint" name="language_hint">
+                <option value="zh-CN">中文</option>
+                <option value="en">English</option>
+                <option value="ja">日本語</option>
+                <option value="ko">한국어</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>参考作品或风格（逗号分隔）</span>
+              <input id="references" name="references" type="text" placeholder="王菲, city pop, 电影片尾曲" />
+            </label>
+          </div>
+
+          <div class="action-row">
+            <button type="submit" class="button button-primary">生成计划选项</button>
+            <button type="button" class="button button-ghost" id="load-project-btn">读取项目</button>
+          </div>
+        </form>
+
+        <div id="plan-workspace" class="plan-workspace hidden">
+          <article class="surface plan-summary-surface">
+            <div class="surface-head">
+              <h3>规划摘要</h3>
+              <span class="small-chip" id="plan-working-title">待生成</span>
+            </div>
+            <div id="plan-summary" class="arrangement-content empty-state">规划结果会出现在这里。</div>
+          </article>
+
+          <article class="surface">
+            <div class="surface-head">
+              <h3>确认选项</h3>
+              <span class="small-chip">先选后生成</span>
+            </div>
+            <div id="plan-questions" class="plan-questions empty-state">生成计划后，这里会出现多组选项。</div>
+          </article>
+
+          <div class="action-row plan-action-row">
+            <button id="review-plan-btn" type="button" class="button button-secondary">我已确认这些选项</button>
+            <button id="reset-plan-btn" type="button" class="button button-ghost">重新规划</button>
+          </div>
+
+          <article id="plan-confirmation" class="surface hidden">
+            <div class="surface-head">
+              <h3>最终确认</h3>
+              <span class="small-chip">Suno 之前的最后一步</span>
+            </div>
+            <p id="plan-follow-up" class="callout">
+              还有其他要求吗？如果没有，我们就按当前需求开始生成。
+            </p>
+            <div id="plan-selection-summary" class="arrangement-content empty-state">
+              选项确认后，这里会汇总最终制作简报。
+            </div>
+
+            <div class="stack">
+              <label class="field">
+                <span>其他要求（可留空）</span>
+                <textarea
+                  id="extra-requirements"
+                  rows="4"
+                  placeholder="比如：前奏短一点；副歌尽快进入；不要太电子；标题改成《雨停以后》。"
+                ></textarea>
+              </label>
+
+              <div class="grid-two">
+                <label class="field">
+                  <span>标题覆盖（可选）</span>
+                  <input id="custom_title" name="custom_title" type="text" placeholder="比如：天亮以后" />
+                </label>
+
+                <label class="field">
+                  <span>最终生成策略</span>
+                  <select id="render_strategy" name="render_strategy">
+                    <option value="render_now">确认后立即生成</option>
+                    <option value="plan_only">只保存规划，不调用 Suno</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="toggle-row">
+                <label class="toggle">
+                  <input id="wait_for_render" name="wait_for_render" type="checkbox" />
+                  <span>等待渲染完成</span>
+                </label>
+              </div>
+
+              <div class="action-row">
+                <button id="generate-from-plan-btn" type="button" class="button button-primary">确认并开始生成</button>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel output-panel">
+        <div class="panel-head">
+          <p class="panel-kicker">Session Log</p>
+          <h2>当前项目</h2>
+        </div>
+
+        <div class="status-strip">
+          <div>
+            <span class="meta-label">Project ID</span>
+            <strong id="project-id">尚未创建</strong>
+          </div>
+          <div>
+            <span class="meta-label">Render Status</span>
+            <strong id="render-status">Idle</strong>
+          </div>
+          <div>
+            <span class="meta-label">Provider</span>
+            <strong id="render-provider">-</strong>
+          </div>
+        </div>
+
+        <div class="console-card" id="message-box">
+          <span class="console-dot"></span>
+          <p>准备就绪。先写下你的想法，我会先帮你把需求确认清楚，再决定是否调用音乐生成。</p>
+        </div>
+
+        <div class="spec-grid">
+          <article class="stat-card">
+            <span>曲风</span>
+            <strong id="spec-genre">-</strong>
+          </article>
+          <article class="stat-card">
+            <span>BPM</span>
+            <strong id="spec-tempo">-</strong>
+          </article>
+          <article class="stat-card">
+            <span>调式</span>
+            <strong id="spec-key">-</strong>
+          </article>
+          <article class="stat-card">
+            <span>人声</span>
+            <strong id="spec-vocal">-</strong>
+          </article>
+        </div>
+
+        <div class="output-columns">
+          <article class="surface">
+            <div class="surface-head">
+              <h3>歌词草稿</h3>
+              <div class="surface-actions">
+                <span id="lyrics-hook" class="small-chip">等待生成</span>
+                <a id="lyrics-download-btn" class="button button-ghost compact is-disabled-link" href="#" aria-disabled="true">导出歌词 .txt</a>
+              </div>
+            </div>
+            <div id="lyrics-content" class="lyrics-content empty-state">这里会展示当前选中的歌词版本。</div>
+          </article>
+
+          <article class="surface">
+            <div class="surface-head">
+              <h3>编曲笔记</h3>
+              <span class="small-chip" id="arrangement-style">-</span>
+            </div>
+            <div id="arrangement-content" class="arrangement-content empty-state">
+              这里会出现风格标签、分段和渲染提示词。
+            </div>
+          </article>
+        </div>
+
+        <article class="surface render-surface">
+          <div class="surface-head">
+            <h3>渲染结果</h3>
+            <button id="poll-render-btn" class="button button-ghost compact" type="button">刷新状态</button>
+          </div>
+          <div id="render-content" class="render-content empty-state">
+            还没有渲染结果。确认需求并生成后，这里会出现音频、标题和下载链接。
+          </div>
+        </article>
+      </section>
+    </main>
+
+    <section class="shell control-bay">
+      <article class="panel micro-panel">
+        <div class="panel-head compact-head">
+          <p class="panel-kicker">Revision Bay</p>
+          <h2>整体修订</h2>
+        </div>
+        <form id="revise-form" class="stack">
+          <label class="field">
+            <span>修改意见</span>
+            <textarea id="revise-feedback" rows="4" placeholder="比如：副歌更洗脑一点，主歌更口语化，鼓点推得更明显。"></textarea>
+          </label>
+          <label class="toggle">
+            <input id="revise-render" type="checkbox" checked />
+            <span>修订后重新渲染</span>
+          </label>
+          <button type="submit" class="button button-secondary">应用修订</button>
+        </form>
+      </article>
+
+      <article class="panel micro-panel">
+        <div class="panel-head compact-head">
+          <p class="panel-kicker">Extension Bay</p>
+          <h2>续写延长</h2>
+        </div>
+        <form id="extend-form" class="stack">
+          <label class="field">
+            <span>续写方向</span>
+            <textarea id="extend-feedback" rows="4" placeholder="比如：60 秒后继续推进，加入更大的鼓和弦乐层。"></textarea>
+          </label>
+          <div class="grid-two">
+            <label class="field">
+              <span>从第几秒继续</span>
+              <input id="continue-at" type="number" min="0" step="1" value="60" />
+            </label>
+            <label class="field">
+              <span>Audio ID（可选）</span>
+              <input id="extend-audio-id" type="text" placeholder="默认取当前渲染第一条" />
+            </label>
+          </div>
+          <button type="submit" class="button button-secondary">发起续写</button>
+        </form>
+      </article>
+
+      <article class="panel micro-panel caution-panel">
+        <div class="panel-head compact-head">
+          <p class="panel-kicker">Surgical Edit</p>
+          <h2>片段替换</h2>
+        </div>
+        <form id="replace-form" class="stack">
+          <p class="callout">
+            当前 `www.suno-api.io` 文档没有公开等价的 replace-section 接口。这个区域保留给 mock 或未来上游适配。
+          </p>
+          <label class="field">
+            <span>修改意见</span>
+            <textarea id="replace-feedback" rows="3" placeholder="比如：把 45 到 65 秒换成更明显的吉他 lead。"></textarea>
+          </label>
+          <div class="grid-three">
+            <label class="field">
+              <span>开始秒数</span>
+              <input id="replace-start" type="number" min="0" step="1" value="45" />
+            </label>
+            <label class="field">
+              <span>结束秒数</span>
+              <input id="replace-end" type="number" min="1" step="1" value="65" />
+            </label>
+            <label class="field">
+              <span>Audio ID（可选）</span>
+              <input id="replace-audio-id" type="text" placeholder="默认取当前渲染第一条" />
+            </label>
+          </div>
+          <button type="submit" class="button button-ghost">尝试替换</button>
+        </form>
+      </article>
+    </section>
+
+    <footer class="shell footer-note">
+      <p>先把制作决策定清楚，再调用昂贵工具，这才像一个会控预算的音乐代理。</p>
+    </footer>
+
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>

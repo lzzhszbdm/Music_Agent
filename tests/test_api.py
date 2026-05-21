@@ -1,0 +1,145 @@
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from music_agent.agent import MusicCreationAgent
+from music_agent.api import create_app, get_agent
+from music_agent.config import Settings
+from music_agent.providers.mock_provider import MockLLMProvider, MockMusicProvider
+
+
+def build_test_client() -> TestClient:
+    app: FastAPI = create_app()
+    agent = MusicCreationAgent(
+        settings=Settings(MUSIC_AGENT_USE_MOCKS=True, SUNO_CALLBACK_URL="https://example.test/callback"),
+        llm_provider=MockLLMProvider(),
+        music_provider=MockMusicProvider(),
+    )
+    app.dependency_overrides[get_agent] = lambda: agent
+    return TestClient(app)
+
+
+def test_health_endpoint() -> None:
+    client = build_test_client()
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "ok"
+
+
+def test_root_serves_frontend() -> None:
+    client = build_test_client()
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert "Music Agent Studio" in response.text
+
+
+def test_plan_endpoint_returns_questions() -> None:
+    client = build_test_client()
+    response = client.post(
+        "/v1/plan",
+        json={
+            "idea": "做一首失恋但有希望感的中文流行歌，先别急着生成，先帮我确认需求。",
+            "language_hint": "zh-CN",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["plan"]["summary"]
+    assert payload["plan"]["questions"]
+
+
+def test_compose_endpoint_returns_project() -> None:
+    client = build_test_client()
+    response = client.post(
+        "/v1/compose",
+        json={
+            "idea": "做一首希望感的中文流行歌",
+            "mode": "full_song",
+            "render": True,
+            "wait_for_render": False,
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["project"]["project_id"]
+    assert payload["project"]["arrangement"]["title"]
+
+
+def test_replace_section_endpoint() -> None:
+    client = build_test_client()
+    created = client.post(
+        "/v1/compose",
+        json={
+            "idea": "做一首希望感的中文流行歌",
+            "mode": "full_song",
+            "render": True,
+        },
+    )
+    project_id = created.json()["project"]["project_id"]
+
+    response = client.post(
+        f"/v1/projects/{project_id}/replace-section",
+        json={
+            "feedback": "第二段加吉他主旋律。",
+            "infill_start_seconds": 40,
+            "infill_end_seconds": 60,
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["project"]["latest_render"]["task_id"]
+
+
+def test_download_lyrics_endpoint() -> None:
+    client = build_test_client()
+    created = client.post(
+        "/v1/compose",
+        json={
+            "idea": "做一首希望感的中文流行歌",
+            "mode": "full_song",
+            "render": False,
+        },
+    )
+    project_id = created.json()["project"]["project_id"]
+
+    response = client.get(f"/v1/projects/{project_id}/lyrics.txt")
+
+    assert response.status_code == 200
+    assert "attachment; filename=" in response.headers["content-disposition"]
+    assert "[Verse]" in response.text
+
+
+def test_download_audio_endpoint() -> None:
+    client = build_test_client()
+    created = client.post(
+        "/v1/compose",
+        json={
+            "idea": "做一首希望感的中文流行歌",
+            "mode": "full_song",
+            "render": True,
+        },
+    )
+    project = created.json()["project"]
+    task_id = project["latest_render"]["task_id"]
+    render = client.get(f"/v1/renders/{task_id}").json()
+    audio_id = render["artifacts"][0]["audio_id"]
+
+    with patch("music_agent.api.httpx.Client") as client_cls:
+        upstream_client = client_cls.return_value.__enter__.return_value
+        upstream_response = upstream_client.get.return_value
+        upstream_response.content = b"fake-audio"
+        upstream_response.headers = {"content-type": "audio/mpeg"}
+        upstream_response.raise_for_status.return_value = None
+
+        response = client.get(f"/v1/renders/{task_id}/artifacts/{audio_id}/download")
+
+    assert response.status_code == 200
+    assert response.content == b"fake-audio"
+    assert "attachment; filename=" in response.headers["content-disposition"]
