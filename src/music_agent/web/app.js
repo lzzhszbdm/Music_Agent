@@ -1,6 +1,8 @@
 const state = {
   plan: null,
   project: null,
+  currentPlanStep: 0,
+  planAnswers: {},
 };
 
 const elements = {
@@ -32,6 +34,10 @@ const elements = {
   planSummary: document.getElementById("plan-summary"),
   planQuestions: document.getElementById("plan-questions"),
   planWorkingTitle: document.getElementById("plan-working-title"),
+  planProgressChip: document.getElementById("plan-progress-chip"),
+  planStepActions: document.getElementById("plan-step-actions"),
+  planBackBtn: document.getElementById("plan-back-btn"),
+  planNextBtn: document.getElementById("plan-next-btn"),
   reviewPlanBtn: document.getElementById("review-plan-btn"),
   resetPlanBtn: document.getElementById("reset-plan-btn"),
   planConfirmation: document.getElementById("plan-confirmation"),
@@ -97,14 +103,141 @@ function unique(items) {
   return [...new Set(items.filter(Boolean))];
 }
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function updatePlanProgress() {
+  const total = state.plan?.questions?.length || 0;
+  const step = total ? Math.min(state.currentPlanStep + 1, total) : 0;
+  elements.planProgressChip.textContent = `Step ${step} / ${total}`;
+}
+
+function getStoredAnswer(questionKey) {
+  return state.planAnswers[questionKey] || { optionId: null, customText: "" };
+}
+
+function storePlanAnswer(questionKey) {
+  const checked = document.querySelector(`input[name="plan-${questionKey}"]:checked`);
+  const customField = document.querySelector(`[data-custom-for="${questionKey}"]`);
+  state.planAnswers[questionKey] = {
+    optionId: checked ? checked.value : null,
+    customText: customField ? customField.value.trim() : "",
+  };
+}
+
+function ensureCurrentQuestionAnswered() {
+  const question = state.plan?.questions?.[state.currentPlanStep];
+  if (!question) {
+    return true;
+  }
+
+  storePlanAnswer(question.key);
+  const answer = getStoredAnswer(question.key);
+  if (!answer.optionId) {
+    throw new Error(`请先完成“${question.label}”这一题。`);
+  }
+  return true;
+}
+
+function renderCompletedPlanSteps() {
+  const completed = (state.plan?.questions || [])
+    .slice(0, state.currentPlanStep)
+    .map((question) => {
+      const answer = getStoredAnswer(question.key);
+      const option = question.options.find((item) => item.option_id === answer.optionId);
+      const detail = answer.customText ? `${option?.label || "-"}；补充：${answer.customText}` : option?.label || "-";
+      return `
+        <article class="plan-step plan-step-complete">
+          <div class="plan-step-index">${escapeHtml(String(question.key).slice(0, 1).toUpperCase())}</div>
+          <div class="plan-step-body">
+            <p class="plan-step-label">${escapeHtml(question.label)}</p>
+            <p class="plan-step-answer">${escapeHtml(detail)}</p>
+          </div>
+        </article>
+      `;
+    })
+    .join("");
+
+  return completed;
+}
+
+function renderCurrentPlanStep() {
+  const question = state.plan?.questions?.[state.currentPlanStep];
+  if (!question) {
+    elements.planQuestions.classList.add("empty-state");
+    elements.planQuestions.textContent = "这次规划没有给出可选项，可以直接补充需求后再生成。";
+    elements.planStepActions.classList.add("hidden");
+    return;
+  }
+
+  const stored = getStoredAnswer(question.key);
+  const options = question.options
+    .map((option) => {
+      const checked = option.option_id === stored.optionId ? "checked" : "";
+      return `
+        <label class="choice-card">
+          <input type="radio" name="plan-${question.key}" value="${escapeHtml(option.option_id)}" ${checked} />
+          <div>
+            <strong>${escapeHtml(option.label)}</strong>
+            <p>${escapeHtml(option.description)}</p>
+          </div>
+        </label>
+      `;
+    })
+    .join("");
+
+  const otherField = question.allow_other
+    ? `
+      <label class="field inline-other">
+        <span>其他补充（可选）</span>
+        <input
+          type="text"
+          data-custom-for="${escapeHtml(question.key)}"
+          value="${escapeHtml(stored.customText)}"
+          placeholder="${escapeHtml(question.other_placeholder || "如果你有更细的要求，可以写在这里。")}"
+        />
+      </label>
+    `
+    : "";
+
+  elements.planQuestions.classList.remove("empty-state");
+  elements.planQuestions.innerHTML = `
+    <div class="plan-step-stack">
+      ${renderCompletedPlanSteps()}
+      <fieldset class="plan-card plan-card-active" data-question-key="${escapeHtml(question.key)}">
+        <legend>${escapeHtml(question.label)}</legend>
+        <p class="plan-helper">${escapeHtml(question.helper_text || "")}</p>
+        <div class="choice-list">${options}</div>
+        ${otherField}
+      </fieldset>
+    </div>
+  `;
+
+  elements.planStepActions.classList.remove("hidden");
+  elements.planBackBtn.disabled = state.currentPlanStep === 0;
+  elements.planNextBtn.textContent =
+    state.currentPlanStep === state.plan.questions.length - 1 ? "完成并确认" : "跳到下一题";
+  updatePlanProgress();
+}
+
 function renderPlan(plan) {
   state.plan = plan;
+  state.currentPlanStep = 0;
+  state.planAnswers = {};
+
   elements.planWorkspace.classList.remove("hidden");
   elements.planConfirmation.classList.add("hidden");
   elements.extraRequirements.value = "";
   elements.customTitle.value = plan.working_title || "";
   elements.planWorkingTitle.textContent = plan.working_title || "待命名";
-  elements.planFollowUp.textContent = plan.follow_up_prompt || "还有其他要求吗？如果没有，我们就按当前需求开始生成。";
+  elements.planFollowUp.textContent =
+    plan.follow_up_prompt || "还有其他要求吗？如果没有，我们就按当前需求开始生成。";
 
   const summaryBits = [
     `<div class="arrangement-block"><h4>Summary</h4><p>${escapeHtml(plan.summary || "-")}</p></div>`,
@@ -124,55 +257,7 @@ function renderPlan(plan) {
 
   elements.planSummary.classList.remove("empty-state");
   elements.planSummary.innerHTML = summaryBits.join("");
-
-  if (!plan.questions?.length) {
-    elements.planQuestions.classList.add("empty-state");
-    elements.planQuestions.textContent = "这次规划没有给出可选项，可以直接补充需求后再生成。";
-    return;
-  }
-
-  elements.planQuestions.classList.remove("empty-state");
-  elements.planQuestions.innerHTML = plan.questions
-    .map((question, index) => {
-      const radioName = `plan-${question.key}`;
-      const options = (question.options || [])
-        .map((option) => {
-          const checked = option.option_id === question.recommended_option_id ? "checked" : "";
-          return `
-            <label class="choice-card">
-              <input type="radio" name="${radioName}" value="${escapeHtml(option.option_id)}" ${checked} />
-              <div>
-                <strong>${escapeHtml(option.label)}</strong>
-                <p>${escapeHtml(option.description)}</p>
-              </div>
-            </label>
-          `;
-        })
-        .join("");
-
-      const otherField = question.allow_other
-        ? `
-          <label class="field inline-other">
-            <span>其他补充（可选）</span>
-            <input
-              type="text"
-              data-custom-for="${escapeHtml(question.key)}"
-              placeholder="${escapeHtml(question.other_placeholder || "如果你有更细的要求，可以写在这里。")}"
-            />
-          </label>
-        `
-        : "";
-
-      return `
-        <fieldset class="plan-card" data-question-index="${index}" data-question-key="${escapeHtml(question.key)}">
-          <legend>${escapeHtml(question.label)}</legend>
-          <p class="plan-helper">${escapeHtml(question.helper_text || "")}</p>
-          <div class="choice-list">${options}</div>
-          ${otherField}
-        </fieldset>
-      `;
-    })
-    .join("");
+  renderCurrentPlanStep();
 }
 
 function getSelectedPlanDecisions() {
@@ -181,19 +266,16 @@ function getSelectedPlanDecisions() {
   }
 
   return state.plan.questions.map((question) => {
-    const checked = document.querySelector(`input[name="plan-${question.key}"]:checked`);
-    if (!checked) {
-      throw new Error(`请先确认“${question.label}”这一项。`);
+    const answer = getStoredAnswer(question.key);
+    if (!answer.optionId) {
+      throw new Error(`请先完成“${question.label}”这一题。`);
     }
 
-    const selectedOption = question.options.find((option) => option.option_id === checked.value);
-    const customField = document.querySelector(`[data-custom-for="${question.key}"]`);
-    const customText = customField ? customField.value.trim() : "";
-
+    const selectedOption = question.options.find((option) => option.option_id === answer.optionId);
     return {
       question,
       selectedOption,
-      customText,
+      customText: answer.customText,
     };
   });
 }
@@ -239,7 +321,9 @@ function resolveLanguage(decisions) {
 
 function buildComposedIdea(decisions, extraRequirements) {
   const decisionLines = decisions.map(({ question, selectedOption, customText }) => {
-    const detail = customText ? `${selectedOption?.value || selectedOption?.label}; extra: ${customText}` : (selectedOption?.value || selectedOption?.label || "");
+    const detail = customText
+      ? `${selectedOption?.value || selectedOption?.label}; extra: ${customText}`
+      : selectedOption?.value || selectedOption?.label || "";
     return `- ${question.label}: ${detail}`;
   });
 
@@ -277,80 +361,6 @@ function buildComposePayload() {
     wait_for_render: renderNow && elements.waitForRender.checked,
     custom_title: elements.customTitle.value.trim() || state.plan?.working_title || null,
   };
-}
-
-function renderProject(project) {
-  state.project = project;
-
-  const render = project.latest_render;
-  const artifact = render?.artifacts?.[0];
-
-  elements.projectId.textContent = project.project_id || "尚未创建";
-  elements.renderStatus.textContent = render?.status || "未渲染";
-  elements.renderProvider.textContent = render?.provider || "-";
-
-  elements.previewTitle.textContent = project.arrangement?.title || "未命名作品";
-  elements.previewSubtitle.textContent = project.original_idea || "输入一个想法，右侧会开始出现歌曲骨架。";
-
-  elements.specGenre.textContent = project.spec?.genre || "-";
-  elements.specTempo.textContent = project.spec?.tempo_bpm ? `${project.spec.tempo_bpm} BPM` : "-";
-  elements.specKey.textContent = project.spec?.key || "-";
-  elements.specVocal.textContent = project.spec?.vocal_style || (project.mode === "instrumental" ? "Instrumental" : "-");
-
-  if (elements.projectRenderMode) {
-    elements.projectRenderMode.value = project.mode === "instrumental" ? "instrumental" : "full_song";
-  }
-
-  if (project.project_id && project.lyrics?.candidates?.length) {
-    elements.lyricsDownloadBtn.href = `/v1/projects/${project.project_id}/lyrics.txt`;
-    elements.lyricsDownloadBtn.classList.remove("is-disabled-link");
-    elements.lyricsDownloadBtn.removeAttribute("aria-disabled");
-  } else {
-    elements.lyricsDownloadBtn.href = "#";
-    elements.lyricsDownloadBtn.classList.add("is-disabled-link");
-    elements.lyricsDownloadBtn.setAttribute("aria-disabled", "true");
-  }
-
-  if (project.project_id) {
-    elements.scoreDownloadBtn.href = `/v1/projects/${project.project_id}/score.musicxml`;
-    elements.scoreDownloadBtn.classList.remove("is-disabled-link");
-    elements.scoreDownloadBtn.removeAttribute("aria-disabled");
-  } else {
-    elements.scoreDownloadBtn.href = "#";
-    elements.scoreDownloadBtn.classList.add("is-disabled-link");
-    elements.scoreDownloadBtn.setAttribute("aria-disabled", "true");
-  }
-
-  renderLyrics(project.lyrics);
-  renderArrangement(project.arrangement, project.spec);
-  renderArtifacts(render);
-
-  if (artifact?.audio_id) {
-    document.getElementById("extend-audio-id").placeholder = artifact.audio_id;
-    document.getElementById("replace-audio-id").placeholder = artifact.audio_id;
-  }
-}
-
-async function handleRenderProject(event) {
-  event.preventDefault();
-  const submit = event.submitter || elements.renderProjectForm.querySelector('button[type="submit"]');
-  try {
-    submit.disabled = true;
-    setMessage("正在基于当前确认好的歌词和编曲方案发起正式生成。", "loading");
-    const data = await apiRequest(`${projectEndpoint()}/render`, {
-      method: "POST",
-      body: JSON.stringify({
-        mode: elements.projectRenderMode.value,
-        wait_for_render: elements.projectRenderWaitMode.value === "sync",
-      }),
-    });
-    renderProject(data.project);
-    setMessage(data.message || "曲目生成任务已发起。", "success");
-  } catch (error) {
-    setMessage(error.message, "error");
-  } finally {
-    submit.disabled = false;
-  }
 }
 
 function renderLyrics(lyrics) {
@@ -423,7 +433,9 @@ function renderArrangement(arrangement, spec) {
 function renderArtifacts(render) {
   if (!render?.artifacts?.length) {
     elements.renderContent.classList.add("empty-state");
-    elements.renderContent.textContent = "还没有渲染结果。确认需求并生成后，这里会出现音频、标题和下载链接。";
+    elements.renderContent.textContent =
+      render?.raw_response?.message ||
+      "还没有渲染结果。确认需求并生成后，这里会出现音频、标题和下载链接。";
     return;
   }
 
@@ -456,13 +468,55 @@ function renderArtifacts(render) {
     .join("");
 }
 
-function escapeHtml(value) {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
+function renderProject(project) {
+  state.project = project;
+
+  const render = project.latest_render;
+  const artifact = render?.artifacts?.[0];
+
+  elements.projectId.textContent = project.project_id || "尚未创建";
+  elements.renderStatus.textContent = render?.status || "未渲染";
+  elements.renderProvider.textContent = render?.provider || "-";
+  elements.previewTitle.textContent = project.arrangement?.title || "未命名作品";
+  elements.previewSubtitle.textContent = project.original_idea || "输入一个想法，右侧会开始出现歌曲骨架。";
+
+  elements.specGenre.textContent = project.spec?.genre || "-";
+  elements.specTempo.textContent = project.spec?.tempo_bpm ? `${project.spec.tempo_bpm} BPM` : "-";
+  elements.specKey.textContent = project.spec?.key || "-";
+  elements.specVocal.textContent = project.spec?.vocal_style || (project.mode === "instrumental" ? "Instrumental" : "-");
+
+  if (elements.projectRenderMode) {
+    elements.projectRenderMode.value = project.mode === "instrumental" ? "instrumental" : "full_song";
+  }
+
+  if (project.project_id && project.lyrics?.candidates?.length) {
+    elements.lyricsDownloadBtn.href = `/v1/projects/${project.project_id}/lyrics.txt`;
+    elements.lyricsDownloadBtn.classList.remove("is-disabled-link");
+    elements.lyricsDownloadBtn.removeAttribute("aria-disabled");
+  } else {
+    elements.lyricsDownloadBtn.href = "#";
+    elements.lyricsDownloadBtn.classList.add("is-disabled-link");
+    elements.lyricsDownloadBtn.setAttribute("aria-disabled", "true");
+  }
+
+  if (elements.scoreDownloadBtn && project.project_id) {
+    elements.scoreDownloadBtn.href = `/v1/projects/${project.project_id}/score.musicxml`;
+    elements.scoreDownloadBtn.classList.remove("is-disabled-link");
+    elements.scoreDownloadBtn.removeAttribute("aria-disabled");
+  } else if (elements.scoreDownloadBtn) {
+    elements.scoreDownloadBtn.href = "#";
+    elements.scoreDownloadBtn.classList.add("is-disabled-link");
+    elements.scoreDownloadBtn.setAttribute("aria-disabled", "true");
+  }
+
+  renderLyrics(project.lyrics);
+  renderArrangement(project.arrangement, project.spec);
+  renderArtifacts(render);
+
+  if (artifact?.audio_id) {
+    document.getElementById("extend-audio-id").placeholder = artifact.audio_id;
+    document.getElementById("replace-audio-id").placeholder = artifact.audio_id;
+  }
 }
 
 async function handlePlan(event) {
@@ -483,7 +537,7 @@ async function handlePlan(event) {
       body: JSON.stringify(payload),
     });
     renderPlan(data.plan);
-    setMessage(data.message || "计划选项已准备好。先把需求锁定，再决定是否生成。", "success");
+    setMessage(data.message || "计划选项已准备好。现在会按步骤逐题确认。", "success");
   } catch (error) {
     setMessage(error.message, "error");
   } finally {
@@ -491,30 +545,98 @@ async function handlePlan(event) {
   }
 }
 
-function handleReviewPlan() {
+function handleNextPlanStep() {
   try {
-    const decisions = getSelectedPlanDecisions();
-    renderPlanSelectionSummary(decisions);
-    elements.planConfirmation.classList.remove("hidden");
-    elements.planConfirmation.scrollIntoView({ behavior: "smooth", block: "start" });
-    setMessage("需求已汇总。最后看看还有没有其他要求，确认后再开始生成。", "success");
+    ensureCurrentQuestionAnswered();
+    if (!state.plan?.questions?.length) {
+      return;
+    }
+
+    if (state.currentPlanStep < state.plan.questions.length - 1) {
+      state.currentPlanStep += 1;
+      renderCurrentPlanStep();
+      return;
+    }
+
+    openPlanConfirmation();
   } catch (error) {
     setMessage(error.message, "error");
   }
 }
 
+function handlePreviousPlanStep() {
+  if (state.currentPlanStep === 0) {
+    return;
+  }
+
+  const currentQuestion = state.plan?.questions?.[state.currentPlanStep];
+  if (currentQuestion) {
+    storePlanAnswer(currentQuestion.key);
+  }
+  state.currentPlanStep -= 1;
+  renderCurrentPlanStep();
+}
+
+function handleReviewPlan() {
+  try {
+    ensureCurrentQuestionAnswered();
+    openPlanConfirmation();
+  } catch (error) {
+    setMessage(error.message, "error");
+  }
+}
+
+function openPlanConfirmation() {
+  const decisions = getSelectedPlanDecisions();
+  renderPlanSelectionSummary(decisions);
+  elements.planConfirmation.classList.remove("hidden");
+  elements.planConfirmation.scrollIntoView({ behavior: "smooth", block: "start" });
+  setMessage("需求已汇总。最后看看还有没有其他要求，确认后再开始生成。", "success");
+}
+
 function resetPlanWorkspace() {
   state.plan = null;
+  state.currentPlanStep = 0;
+  state.planAnswers = {};
   elements.planWorkspace.classList.add("hidden");
   elements.planConfirmation.classList.add("hidden");
+  elements.planStepActions.classList.add("hidden");
+  elements.planProgressChip.textContent = "Step 0 / 0";
   elements.planSummary.classList.add("empty-state");
   elements.planSummary.textContent = "规划结果会出现在这里。";
   elements.planQuestions.classList.add("empty-state");
-  elements.planQuestions.textContent = "生成计划后，这里会出现多组选项。";
+  elements.planQuestions.textContent = "生成计划后，这里会以逐题方式展开问题。";
   elements.planSelectionSummary.classList.add("empty-state");
   elements.planSelectionSummary.textContent = "选项确认后，这里会汇总最终制作简报。";
   setMessage("计划已重置。你可以重写想法，或者继续沿用当前创意重新规划。");
 }
+
+function handlePlanQuestionInteraction(event) {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) {
+    return;
+  }
+
+  const question = state.plan?.questions?.[state.currentPlanStep];
+  if (!question) {
+    return;
+  }
+
+  if (target.matches(`input[name="plan-${question.key}"]`)) {
+    storePlanAnswer(question.key);
+    window.clearTimeout(handlePlanQuestionInteraction.autoAdvanceTimer);
+    handlePlanQuestionInteraction.autoAdvanceTimer = window.setTimeout(() => {
+      handleNextPlanStep();
+    }, 180);
+    return;
+  }
+
+  if (target.matches(`[data-custom-for="${question.key}"]`)) {
+    storePlanAnswer(question.key);
+  }
+}
+
+handlePlanQuestionInteraction.autoAdvanceTimer = null;
 
 async function handleGenerateFromPlan() {
   const button = elements.generateFromPlanBtn;
@@ -534,6 +656,28 @@ async function handleGenerateFromPlan() {
     setMessage(error.message, "error");
   } finally {
     button.disabled = false;
+  }
+}
+
+async function handleRenderProject(event) {
+  event.preventDefault();
+  const submit = event.submitter || elements.renderProjectForm.querySelector('button[type="submit"]');
+  try {
+    submit.disabled = true;
+    setMessage("正在基于当前确认好的歌词和编曲方案发起正式生成。", "loading");
+    const data = await apiRequest(`${projectEndpoint()}/render`, {
+      method: "POST",
+      body: JSON.stringify({
+        mode: elements.projectRenderMode.value,
+        wait_for_render: elements.projectRenderWaitMode.value === "sync",
+      }),
+    });
+    renderProject(data.project);
+    setMessage(data.message || "曲目生成任务已发起。", "success");
+  } catch (error) {
+    setMessage(error.message, "error");
+  } finally {
+    submit.disabled = false;
   }
 }
 
@@ -604,10 +748,17 @@ async function pollRender() {
     if (!taskId) {
       throw new Error("当前项目还没有可轮询的渲染任务。");
     }
+
     setMessage("正在刷新渲染状态。", "loading");
     const render = await apiRequest(`/v1/renders/${taskId}`);
     state.project.latest_render = render;
     renderProject(state.project);
+
+    if (render.raw_response?.message) {
+      setMessage(render.raw_response.message, "error");
+      return;
+    }
+
     setMessage(`状态已刷新：${render.status}`, "success");
   } catch (error) {
     setMessage(error.message, "error");
@@ -633,6 +784,10 @@ elements.planForm.addEventListener("submit", handlePlan);
 elements.renderProjectForm.addEventListener("submit", handleRenderProject);
 elements.reviewPlanBtn.addEventListener("click", handleReviewPlan);
 elements.resetPlanBtn.addEventListener("click", resetPlanWorkspace);
+elements.planBackBtn.addEventListener("click", handlePreviousPlanStep);
+elements.planNextBtn.addEventListener("click", handleNextPlanStep);
+elements.planQuestions.addEventListener("change", handlePlanQuestionInteraction);
+elements.planQuestions.addEventListener("input", handlePlanQuestionInteraction);
 elements.generateFromPlanBtn.addEventListener("click", handleGenerateFromPlan);
 elements.reviseForm.addEventListener("submit", handleRevise);
 elements.extendForm.addEventListener("submit", handleExtend);

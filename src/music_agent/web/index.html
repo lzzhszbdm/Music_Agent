@@ -104,13 +104,17 @@
           <article class="surface">
             <div class="surface-head">
               <h3>确认选项</h3>
-              <span class="small-chip">先选后生成</span>
+              <span class="small-chip" id="plan-progress-chip">Step 0 / 0</span>
             </div>
-            <div id="plan-questions" class="plan-questions empty-state">生成计划后，这里会出现多组选项。</div>
+            <div id="plan-questions" class="plan-questions empty-state">生成计划后，这里会以逐题方式展开问题。</div>
+            <div id="plan-step-actions" class="plan-step-actions hidden">
+              <button id="plan-back-btn" type="button" class="button button-ghost">上一题</button>
+              <button id="plan-next-btn" type="button" class="button button-secondary">下一题</button>
+            </div>
           </article>
 
           <div class="action-row plan-action-row">
-            <button id="review-plan-btn" type="button" class="button button-secondary">我已确认这些选项</button>
+            <button id="review-plan-btn" type="button" class="button button-secondary hidden">查看最终确认</button>
             <button id="reset-plan-btn" type="button" class="button button-ghost">重新规划</button>
           </div>
 

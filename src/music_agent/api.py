@@ -187,6 +187,8 @@ def create_app() -> FastAPI:
             return agent.get_render_status(task_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"Unable to reach Suno upstream: {exc}") from exc
 
     @app.get("/v1/renders/{task_id}/artifacts/{audio_id}/download", include_in_schema=False)
     def download_audio(

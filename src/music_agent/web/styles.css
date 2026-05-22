@@ -553,12 +553,69 @@ a.button {
   gap: 14px;
 }
 
+.plan-step-stack {
+  display: grid;
+  gap: 14px;
+}
+
+.plan-step {
+  display: grid;
+  grid-template-columns: 48px 1fr;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.plan-step-complete {
+  opacity: 0.82;
+}
+
+.plan-step-index {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(107, 216, 215, 0.12);
+  color: var(--accent-cool);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.plan-step-body {
+  display: grid;
+  gap: 6px;
+}
+
+.plan-step-label,
+.plan-step-answer {
+  margin: 0;
+}
+
+.plan-step-label {
+  color: var(--muted);
+  font-size: 0.84rem;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+
+.plan-step-answer {
+  line-height: 1.65;
+}
+
 .plan-card {
   margin: 0;
   padding: 18px;
   border-radius: 20px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   background: rgba(255, 255, 255, 0.025);
+}
+
+.plan-card-active {
+  border-color: rgba(249, 196, 107, 0.22);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.18);
 }
 
 .plan-card legend {
@@ -615,6 +672,22 @@ a.button {
 
 .plan-action-row {
   justify-content: flex-start;
+  align-items: center;
+}
+
+.plan-step-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.plan-step-actions .button {
+  min-width: 128px;
+}
+
+.plan-action-row .hidden {
+  display: none !important;
 }
 
 .summary-list {

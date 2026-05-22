@@ -10,6 +10,10 @@ from music_agent.providers.base import MusicProvider
 
 
 TERMINAL_STATUSES = {"completed", "failed"}
+UPSTREAM_BUSY_MESSAGE = (
+    "Suno upstream is temporarily unavailable while checking the task status. "
+    "Your render request may still be processing, so please retry in a moment."
+)
 
 
 class SunoApiIoProvider(MusicProvider):
@@ -61,11 +65,18 @@ class SunoApiIoProvider(MusicProvider):
         return self._to_render_result(response)
 
     def get_render_status(self, task_id: str) -> RenderResult:
-        payload = self._request_json(
-            "POST",
-            "/api/music/query",
-            json={"song_ids": [task_id], "model": self._model},
-        )
+        try:
+            payload = self._request_json(
+                "POST",
+                "/api/music/query",
+                json={"song_ids": [task_id], "model": self._model},
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in {502, 503, 504}:
+                return self._transient_status_result(task_id, exc)
+            raise
+        except httpx.HTTPError as exc:
+            return self._transient_status_result(task_id, exc)
         return self._to_render_result(payload)
 
     def replace_section(
@@ -176,3 +187,17 @@ class SunoApiIoProvider(MusicProvider):
             )
             response.raise_for_status()
             return response.json()
+
+    def _transient_status_result(self, task_id: str, exc: Exception) -> RenderResult:
+        return RenderResult(
+            task_id=task_id,
+            status=RenderStatus.pending,
+            provider="suno-api-io",
+            artifacts=[],
+            raw_response={
+                "_status_text": "upstream_unavailable",
+                "_recoverable": True,
+                "message": UPSTREAM_BUSY_MESSAGE,
+                "error": str(exc),
+            },
+        )

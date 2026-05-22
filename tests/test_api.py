@@ -2,11 +2,13 @@ from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import httpx
 
 from music_agent.agent import MusicCreationAgent
 from music_agent.api import create_app, get_agent
 from music_agent.config import Settings
 from music_agent.providers.mock_provider import MockLLMProvider, MockMusicProvider
+from music_agent.providers.suno_api_io_provider import SunoApiIoProvider
 
 
 def build_test_client() -> TestClient:
@@ -223,3 +225,29 @@ def test_download_audio_endpoint() -> None:
     assert response.status_code == 200
     assert response.content == b"fake-audio"
     assert "attachment; filename=" in response.headers["content-disposition"]
+
+
+def test_render_status_returns_pending_when_suno_query_is_temporarily_unavailable() -> None:
+    provider = SunoApiIoProvider(
+        api_key="test-key",
+        base_url="https://example.test",
+        model="suno-v5-5",
+        poll_interval_seconds=1,
+        max_wait_seconds=10,
+    )
+
+    def fake_request_json(method: str, path: str, **kwargs):
+        raise httpx.HTTPStatusError(
+            "service unavailable",
+            request=httpx.Request("POST", "https://example.test/api/music/query"),
+            response=httpx.Response(503, request=httpx.Request("POST", "https://example.test/api/music/query")),
+        )
+
+    provider._request_json = fake_request_json  # type: ignore[method-assign]
+
+    result = provider.get_render_status("task-123")
+
+    assert result.task_id == "task-123"
+    assert result.status.value == "PENDING"
+    assert result.raw_response["_recoverable"] is True
+    assert "temporarily unavailable" in result.raw_response["message"]
