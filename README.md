@@ -1,118 +1,140 @@
 # Music Agent
 
-Music Agent is a FastAPI-based music creation service that turns a rough song idea into a structured brief, lyrics, arrangement guidance, optional score export, and a render request for Suno-compatible music providers.
+`Music Agent` 是一个基于 FastAPI 的音乐创作服务，用来把一句模糊的歌曲想法逐步转成：
 
-The current project is no longer just a one-shot `compose` wrapper. It now includes:
+- 结构化的创作需求
+- 可编辑的歌词草稿
+- 可用于音乐生成的编曲提示
+- 可导出的参考乐谱
+- 面向 Suno 兼容服务的渲染任务
 
-- a planning-first flow that confirms requirements before spending render budget
-- a lyrics-first workflow where you can approve lyrics and render later
-- revision, extension, and localized project iteration
-- lead-sheet style MusicXML export
-- graceful handling when the Suno status endpoint is temporarily unavailable
+这个项目现在已经不只是一个简单的 `compose` 接口封装，而是一套偏“计划模式”的音乐生成工作流，重点是先确认需求，再决定是否消耗渲染额度。
 
-## What It Does
+## 项目特点
 
-The system orchestrates two capability layers:
+当前版本支持这些核心能力：
 
-- `LLM provider`
-  - understands the user idea
-  - produces a structured song spec
-  - writes lyric candidates
-  - generates arrangement and score drafts
-  - revises projects based on feedback
-- `Music provider`
-  - sends arrangement and lyric payloads to a Suno-compatible upstream
-  - checks render status
-  - extends tracks
-  - returns audio artifacts when available
+- 先规划、后生成的低成本工作流
+- 先出歌词、后生成曲目的两阶段流程
+- 项目级修订、续写、局部编辑
+- 参考乐谱导出为 MusicXML
+- Suno 状态查询临时失败时的温和降级
+- 浏览器端逐题确认的计划式交互界面
 
-On top of that, FastAPI exposes both an API and a lightweight browser UI for planning, reviewing, and generating projects.
+## 整体设计
 
-## Main Flows
+系统大致分成两层能力：
 
-### 1. Planning-first generation
+### 1. LLM 层
 
-Instead of immediately rendering audio, the UI and API can start with a low-cost planning step:
+负责“理解和规划”：
 
-1. user gives a rough idea
-2. `POST /v1/plan` returns a creative brief plus structured questions
-3. user confirms options step by step
-4. user adds any final constraints
-5. only then does the system call `POST /v1/compose`
+- 理解用户的自然语言创意
+- 生成结构化 `SongSpec`
+- 生成多版歌词候选
+- 生成编曲方案 `ArrangementPlan`
+- 生成参考乐谱 `ScoreDraft`
+- 根据反馈修订现有项目
 
-This keeps most iteration on the cheap side, before Suno render credits are consumed.
+### 2. 音乐生成层
 
-### 2. Lyrics-first, render-later flow
+负责“出音频”：
 
-If the user wants to confirm lyrics before generating audio:
+- 把歌词和编曲提示送给 Suno 兼容服务
+- 查询渲染状态
+- 延长已生成曲目
+- 返回音频下载信息
 
-1. create a project in `lyrics_only` mode
-2. review lyrics and arrangement
-3. call `POST /v1/projects/{project_id}/render`
-4. render the existing project later as `full_song` or `instrumental`
+最外层由 FastAPI 暴露 API，并提供一个轻量的浏览器界面做规划、确认和生成。
 
-### 3. Project revision and continuation
+## 主要工作流
 
-Once a project exists, you can:
+### 1. 计划优先模式
 
-- revise the spec, lyrics, arrangement, and score
-- extend a track from a chosen timestamp
-- export lyrics as `.txt`
-- export a reference lead sheet as `.musicxml`
+这是当前最推荐的使用方式。
 
-## Current Features
+流程如下：
 
-- `plan` stage for requirement confirmation before render
-- structured `SongSpec` generation
-- multi-candidate lyric drafting
-- arrangement prompt generation for Suno-compatible providers
-- reference score generation as `ScoreDraft`
-- MusicXML export endpoint
-- delayed render entrypoint for lyrics-first projects
-- project revision with preserved history
-- track extension support
-- mock providers for offline/demo use
-- browser UI with step-by-step planning flow
-- tolerant render-status polling when Suno upstream is temporarily unavailable
+1. 用户先输入一个模糊想法
+2. 调用 `POST /v1/plan`
+3. 系统返回创作摘要和结构化问题
+4. 用户在前端逐题确认风格、语言、人声、情绪等信息
+5. 用户补充最终要求
+6. 确认之后才调用 `POST /v1/compose`
 
-## Quick Start
+这样做的好处是：大部分试错都发生在调用 Suno 之前，更节省成本。
 
-### 1. Create and activate a virtual environment
+### 2. 先歌词、后出歌
+
+如果你不想一开始就生成音频，可以先只做歌词和编曲规划：
+
+1. 以 `lyrics_only` 模式创建项目
+2. 审阅歌词和编曲方向
+3. 后续再调用 `POST /v1/projects/{project_id}/render`
+4. 基于已有项目正式生成 `full_song` 或 `instrumental`
+
+### 3. 项目修订与继续创作
+
+项目创建后，还可以继续：
+
+- 修订歌词、编曲和整体方向
+- 从指定时间点续写歌曲
+- 导出歌词 `.txt`
+- 导出参考乐谱 `.musicxml`
+
+## 当前功能
+
+- `plan` 阶段：生成需求确认问题
+- 结构化歌曲规格生成
+- 多候选歌词生成
+- 编曲提示生成
+- 参考乐谱生成
+- MusicXML 导出
+- 先歌词后渲染的二次生成入口
+- 项目修订和历史记录
+- 曲目续写
+- mock provider 本地演示模式
+- 浏览器端计划式交互界面
+- Suno 查询失败时返回可恢复的 `PENDING`
+
+## 快速开始
+
+### 1. 创建虚拟环境
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 ```
 
-### 2. Install dependencies
+### 2. 安装依赖
 
 ```powershell
 python -m pip install -e .[dev]
 ```
 
-### 3. Configure environment variables
+### 3. 配置环境变量
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Then edit `.env` as needed.
+然后根据你的实际情况编辑 `.env`。
 
-### 4. Start the app
+### 4. 启动服务
 
 ```powershell
 music-agent serve --reload
 ```
 
-App URLs:
+启动后可以访问：
 
-- UI: [http://127.0.0.1:8000/](http://127.0.0.1:8000/)
-- OpenAPI docs: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
-- Health check: [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health)
+- 前端界面：[http://127.0.0.1:8000/](http://127.0.0.1:8000/)
+- API 文档：[http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+- 健康检查：[http://127.0.0.1:8000/health](http://127.0.0.1:8000/health)
 
-## Environment Variables
+## 环境变量说明
 
-Example `.env.example`:
+`.env.example` 如下：
 
 ```env
 MUSIC_AGENT_USE_MOCKS=true
@@ -128,48 +150,50 @@ SUNO_POLL_INTERVAL_SECONDS=5
 SUNO_MAX_WAIT_SECONDS=180
 ```
 
-Important notes:
+说明：
 
-- if `MUSIC_AGENT_USE_MOCKS=true`, the app uses mock LLM and mock music providers
-- if either OpenAI or Suno keys are missing, the corresponding provider falls back to mock mode
-- your current setup can also point `OPENAI_BASE_URL` at an OpenAI-compatible proxy
+- `MUSIC_AGENT_USE_MOCKS=true` 时，系统会使用 mock LLM 和 mock music provider
+- 如果没有配置 OpenAI 或 Suno 的 key，对应 provider 会回退到 mock 模式
+- `OPENAI_BASE_URL` 可以指向 OpenAI 兼容代理服务
 
-## Provider Behavior
+## Provider 行为说明
 
-### LLM provider
+### LLM Provider
 
-By default, the real LLM provider uses an OpenAI-compatible API and structured JSON generation.
+默认真实实现会调用 OpenAI 兼容接口，并要求模型输出结构化 JSON。
 
-It is responsible for:
+它负责：
 
-- planning questions
-- song spec generation
-- lyric generation
-- arrangement generation
-- score draft generation
-- revision passes
+- 计划问题生成
+- 歌曲规格生成
+- 歌词生成
+- 编曲生成
+- 乐谱生成
+- 修订流程
 
-### Suno provider
+### Suno Provider
 
-By default, this repo targets `https://www.suno-api.io`.
+当前默认对接的是：
 
-It is responsible for:
+- `https://www.suno-api.io`
 
-- creating full-song or instrumental render jobs
-- querying render status
-- extending existing tracks
+它负责：
 
-When the upstream status query is temporarily unavailable, the project now returns a recoverable `PENDING` state instead of crashing the whole request. This matters because render credits may already have been consumed even if status polling briefly fails.
+- 创建完整歌曲或纯伴奏渲染任务
+- 查询渲染状态
+- 对已有曲目做延长生成
 
-## API Endpoints
+如果上游状态查询接口临时不可用，项目现在不会再直接报 500 崩掉，而是返回一个可恢复的 `PENDING` 状态。这个细节很重要，因为现实里很可能已经消耗了额度，只是状态暂时查不到。
 
-### Planning and composition
+## API 接口
+
+### 规划与生成
 
 - `GET /health`
 - `POST /v1/plan`
 - `POST /v1/compose`
 
-### Project lifecycle
+### 项目生命周期
 
 - `GET /v1/projects/{project_id}`
 - `POST /v1/projects/{project_id}/render`
@@ -177,19 +201,19 @@ When the upstream status query is temporarily unavailable, the project now retur
 - `POST /v1/projects/{project_id}/replace-section`
 - `POST /v1/projects/{project_id}/extend`
 
-### Render status and artifacts
+### 渲染状态与音频
 
 - `GET /v1/renders/{task_id}`
 - `GET /v1/renders/{task_id}/artifacts/{audio_id}/download`
 
-### Export endpoints
+### 导出接口
 
 - `GET /v1/projects/{project_id}/lyrics.txt`
 - `GET /v1/projects/{project_id}/score.musicxml`
 
-## Example Requests
+## 示例请求
 
-### Request planning options
+### 1. 请求规划选项
 
 ```bash
 curl -X POST http://127.0.0.1:8000/v1/plan \
@@ -201,7 +225,7 @@ curl -X POST http://127.0.0.1:8000/v1/plan \
   }'
 ```
 
-### Compose immediately
+### 2. 直接生成项目
 
 ```bash
 curl -X POST http://127.0.0.1:8000/v1/compose \
@@ -215,7 +239,7 @@ curl -X POST http://127.0.0.1:8000/v1/compose \
   }'
 ```
 
-### Lyrics first, render later
+### 3. 先生成歌词，后续再渲染
 
 ```bash
 curl -X POST http://127.0.0.1:8000/v1/compose \
@@ -227,7 +251,7 @@ curl -X POST http://127.0.0.1:8000/v1/compose \
   }'
 ```
 
-Then later:
+之后再调用：
 
 ```bash
 curl -X POST http://127.0.0.1:8000/v1/projects/<project_id>/render \
@@ -238,58 +262,58 @@ curl -X POST http://127.0.0.1:8000/v1/projects/<project_id>/render \
   }'
 ```
 
-## Repository Layout
+## 目录结构
 
 - `src/music_agent/agent.py`
-  - core orchestration logic
+  - 核心编排逻辑
 - `src/music_agent/api.py`
-  - FastAPI routes
+  - FastAPI 接口定义
 - `src/music_agent/models.py`
-  - request, response, and internal data models
+  - 请求、响应和内部数据模型
 - `src/music_agent/prompts.py`
-  - system prompts for planning, lyrics, arrangement, revision, and score drafting
+  - 计划、歌词、编曲、修订、乐谱等系统提示词
 - `src/music_agent/providers/`
-  - provider abstractions and concrete implementations
+  - provider 抽象与具体实现
 - `src/music_agent/score_export.py`
-  - MusicXML rendering
+  - MusicXML 导出逻辑
 - `src/music_agent/store.py`
-  - in-memory project store
+  - 内存版项目存储
 - `src/music_agent/web/`
-  - browser UI
+  - 浏览器端界面
 - `tests/`
-  - automated tests for core flows and regressions
+  - 自动化测试
 
-## Tests
+## 测试是否保留
 
-The tests are still useful and should be kept.
+保留。
 
-They currently validate:
+这些测试现在仍然有价值，不是无用文件。它们覆盖了：
 
-- planning flow responses
-- compose and revise behavior
-- lyrics-first then render-later flow
-- score export generation
-- audio download endpoint behavior
-- OpenAI provider fallback logic
-- Suno status-query degradation behavior when upstream returns temporary failures
+- 计划模式接口
+- `compose` 和 `revise`
+- 先歌词后渲染流程
+- MusicXML 导出
+- 音频下载接口
+- OpenAI provider 回退逻辑
+- Suno 状态查询临时失败时的降级行为
 
-Run them with:
+运行方式：
 
 ```powershell
 pytest
 ```
 
-## Limitations
+## 当前限制
 
-- project state is currently stored in memory, so it is lost after restart
-- `replace-section` is available in the mock provider, but `suno-api.io` does not expose a documented equivalent endpoint
-- render status still depends on the upstream provider being eventually available
-- generated MusicXML is a reference lead sheet, not a precise transcription of rendered audio
+- 项目状态目前保存在内存中，服务重启后会丢失
+- `replace-section` 在 mock provider 中可演示，但 `suno-api.io` 当前没有公开等价接口
+- 渲染状态最终还是依赖上游 provider 恢复可用
+- 导出的 MusicXML 是参考乐谱，不是对真实音频的精确扒谱
 
-## Suggested Next Steps
+## 后续建议
 
-- replace the in-memory store with Redis or a database
-- persist render history instead of only the latest render
-- add authentication and multi-user project storage
-- cache last-known render status to smooth over upstream polling outages
-- add richer frontend motion and inline editing for planning answers
+- 把内存存储替换成 Redis 或数据库
+- 保存完整 render history，而不只是 `latest_render`
+- 增加认证与多用户项目持久化
+- 缓存最近一次成功查询到的 render 状态，进一步降低上游抖动影响
+- 继续优化前端计划模式的动效和编辑体验
