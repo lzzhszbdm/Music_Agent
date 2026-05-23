@@ -30,7 +30,7 @@ from music_agent.prompts import (
     SCORE_SYSTEM_PROMPT,
 )
 from music_agent.providers.base import LLMProvider, MusicProvider
-from music_agent.store import InMemoryProjectStore
+from music_agent.store import InMemoryProjectStore, ProjectStore
 
 
 class MusicCreationAgent:
@@ -40,7 +40,7 @@ class MusicCreationAgent:
         settings: Settings,
         llm_provider: LLMProvider,
         music_provider: MusicProvider,
-        store: InMemoryProjectStore | None = None,
+        store: ProjectStore | None = None,
     ) -> None:
         self.settings = settings
         self.llm_provider = llm_provider
@@ -61,7 +61,7 @@ class MusicCreationAgent:
         )
         return PlanningResponse(plan=plan, message="Planning options prepared successfully.")
 
-    def compose(self, request: CompositionRequest) -> CompositionResponse:
+    def compose(self, owner_user_id: str, request: CompositionRequest) -> CompositionResponse:
         project_mode = SongMode.instrumental if request.force_instrumental else request.mode
         spec = self.intent_parser(request)
         lyrics = None if self._skip_lyrics(request.mode, request.force_instrumental) else self.lyric_writer(request, spec)
@@ -76,6 +76,7 @@ class MusicCreationAgent:
         render_result = self.render_track(request, arrangement, lyrics) if request.render and request.mode != SongMode.lyrics_only else None
 
         project = CompositionProject(
+            owner_user_id=owner_user_id,
             original_idea=request.idea,
             mode=project_mode,
             spec=spec,
@@ -84,11 +85,11 @@ class MusicCreationAgent:
             score=score,
             latest_render=render_result,
         )
-        self.store.save(project)
+        self.store.save_project(project)
         return CompositionResponse(project=project, message="Composition project created successfully.")
 
     def revise(self, project_id: str, request: RevisionRequest) -> CompositionResponse:
-        project = self.store.get(project_id)
+        project = self.store.get_project(project_id)
         if not project:
             raise KeyError(project_id)
 
@@ -151,14 +152,14 @@ class MusicCreationAgent:
                 wait_for_completion=request.wait_for_render,
             )
 
-        self.store.save(project)
+        self.store.save_project(project)
         return CompositionResponse(project=project, message="Revision applied successfully.")
 
     def get_project(self, project_id: str) -> CompositionProject | None:
-        return self.store.get(project_id)
+        return self.store.get_project(project_id)
 
     def ensure_project_score(self, project_id: str) -> CompositionProject:
-        project = self.store.get(project_id)
+        project = self.store.get_project(project_id)
         if not project:
             raise KeyError(project_id)
 
@@ -171,7 +172,7 @@ class MusicCreationAgent:
                 arrangement=project.arrangement,
             )
             project.touch()
-            self.store.save(project)
+            self.store.save_project(project)
 
         return project
 
@@ -179,7 +180,7 @@ class MusicCreationAgent:
         return self.music_provider.get_render_status(task_id)
 
     def render_project(self, project_id: str, request: ProjectRenderRequest) -> CompositionResponse:
-        project = self.store.get(project_id)
+        project = self.store.get_project(project_id)
         if not project:
             raise KeyError(project_id)
         if request.mode == SongMode.lyrics_only:
@@ -196,11 +197,11 @@ class MusicCreationAgent:
             wait_for_completion=request.wait_for_render,
         )
         project.touch()
-        self.store.save(project)
+        self.store.save_project(project)
         return CompositionResponse(project=project, message="Track render requested successfully.")
 
     def replace_section(self, project_id: str, request: SectionReplaceRequest) -> CompositionResponse:
-        project = self.store.get(project_id)
+        project = self.store.get_project(project_id)
         if not project:
             raise KeyError(project_id)
         if not project.latest_render or not project.latest_render.artifacts:
@@ -235,11 +236,11 @@ class MusicCreationAgent:
             callback_url=self.settings.suno_callback_url,
         )
         project.touch()
-        self.store.save(project)
+        self.store.save_project(project)
         return CompositionResponse(project=project, message="Section replacement requested successfully.")
 
     def extend_track(self, project_id: str, request: ExtendTrackRequest) -> CompositionResponse:
-        project = self.store.get(project_id)
+        project = self.store.get_project(project_id)
         if not project:
             raise KeyError(project_id)
         if not project.latest_render or not project.latest_render.artifacts:
@@ -271,7 +272,7 @@ class MusicCreationAgent:
             wait_for_completion=request.wait_for_render,
         )
         project.touch()
-        self.store.save(project)
+        self.store.save_project(project)
         return CompositionResponse(project=project, message="Track extension requested successfully.")
 
     def intent_parser(self, request: CompositionRequest) -> SongSpec:

@@ -76,6 +76,113 @@ body::before {
   margin: 0 auto;
 }
 
+.session-dock {
+  padding-top: 24px;
+}
+
+.session-panel {
+  padding-bottom: 22px;
+}
+
+.session-layout,
+.identity-grid,
+.library-toolbar {
+  display: grid;
+  gap: 16px;
+}
+
+.session-layout {
+  grid-template-columns: 1.25fr 0.75fr;
+  align-items: stretch;
+}
+
+.session-form {
+  align-self: start;
+}
+
+.identity-card {
+  background:
+    radial-gradient(circle at top right, rgba(249, 196, 107, 0.12), transparent 36%),
+    rgba(255, 255, 255, 0.03);
+}
+
+.identity-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 14px;
+}
+
+.identity-grid strong {
+  display: block;
+  margin-top: 8px;
+}
+
+.identity-note,
+.library-note {
+  margin: 0;
+  color: rgba(243, 234, 217, 0.72);
+  line-height: 1.7;
+}
+
+.library-bay {
+  padding: 0 0 8px;
+}
+
+.library-toolbar {
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.project-library {
+  display: grid;
+  gap: 12px;
+}
+
+.project-card {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 14px;
+  align-items: center;
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.project-card h4 {
+  margin: 0 0 8px;
+  font-family: "Instrument Serif", serif;
+  font-size: 1.3rem;
+  font-weight: 400;
+}
+
+.project-card p {
+  margin: 0;
+  color: rgba(243, 234, 217, 0.68);
+  line-height: 1.6;
+}
+
+.project-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.project-meta span {
+  font-size: 0.78rem;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(107, 216, 215, 0.08);
+  border: 1px solid rgba(107, 216, 215, 0.14);
+}
+
+.project-card-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .hero {
   display: grid;
   grid-template-columns: 1.2fr 0.8fr;
@@ -849,6 +956,7 @@ a.button {
 }
 
 @media (max-width: 1180px) {
+  .session-layout,
   .hero,
   .studio-layout,
   .control-bay {
@@ -875,10 +983,21 @@ a.button {
   .hero-sleeve,
   .grid-two,
   .grid-three,
+  .identity-grid,
   .output-columns,
   .spec-grid,
   .status-strip {
     grid-template-columns: 1fr;
+  }
+
+  .library-toolbar,
+  .project-card {
+    grid-template-columns: 1fr;
+  }
+
+  .project-card-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
   }
 
   .panel,

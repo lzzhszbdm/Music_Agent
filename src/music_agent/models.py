@@ -212,6 +212,7 @@ class PlanningRequest(BaseModel):
 
 class CompositionProject(BaseModel):
     project_id: str = Field(default_factory=lambda: str(uuid4()))
+    owner_user_id: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     original_idea: str
@@ -232,6 +233,77 @@ class CompositionResponse(BaseModel):
     message: str
 
 
+class ProjectSummary(BaseModel):
+    project_id: str
+    title: str
+    mode: SongMode
+    created_at: datetime
+    updated_at: datetime
+    genre: str
+    render_status: RenderStatus | None = None
+    has_lyrics: bool = False
+
+
+class ProjectListResponse(BaseModel):
+    projects: list[ProjectSummary] = Field(default_factory=list)
+    message: str
+
+
 class PlanningResponse(BaseModel):
     plan: PlanningDraft
+    message: str
+
+
+class UserAccount(BaseModel):
+    user_id: str = Field(default_factory=lambda: str(uuid4()))
+    username: str
+    display_name: str
+    password_hash: str
+    password_salt: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+    def to_public(self) -> "PublicUser":
+        return PublicUser(
+            user_id=self.user_id,
+            username=self.username,
+            display_name=self.display_name,
+            created_at=self.created_at,
+            updated_at=self.updated_at,
+        )
+
+
+class PublicUser(BaseModel):
+    user_id: str
+    username: str
+    display_name: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class UserSession(BaseModel):
+    session_id: str = Field(default_factory=lambda: str(uuid4()))
+    user_id: str
+    token_hash: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    expires_at: datetime | None = None
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class AuthResponse(BaseModel):
+    user: PublicUser
+    token: str
+    message: str
+
+
+class UserResponse(BaseModel):
+    user: PublicUser
+    message: str
+
+
+class MessageResponse(BaseModel):
     message: str

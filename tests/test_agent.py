@@ -12,6 +12,9 @@ from music_agent.models import (
 from music_agent.providers.mock_provider import MockLLMProvider, MockMusicProvider
 
 
+TEST_USER_ID = "user-test-1"
+
+
 def build_agent() -> MusicCreationAgent:
     settings = Settings(
         MUSIC_AGENT_USE_MOCKS=True,
@@ -29,7 +32,7 @@ def test_plan_returns_questions_before_generation() -> None:
 
     response = agent.plan(
         PlanningRequest(
-            idea="写一首失恋但有希望感的中文流行歌，先帮我把需求确认清楚。",
+            idea="Write a hopeful Mandarin pop song and help me clarify the brief first.",
             language_hint="zh-CN",
         )
     )
@@ -43,13 +46,15 @@ def test_compose_full_song_creates_project_with_render() -> None:
     agent = build_agent()
 
     response = agent.compose(
+        TEST_USER_ID,
         CompositionRequest(
-            idea="写一首中文流行分手歌，但结尾要有希望感。",
+            idea="Write a hopeful Mandarin breakup-pop song.",
             mode=SongMode.full_song,
             render=True,
-        )
+        ),
     )
 
+    assert response.project.owner_user_id == TEST_USER_ID
     assert response.project.spec.genre
     assert response.project.lyrics is not None
     assert response.project.score is not None
@@ -62,11 +67,12 @@ def test_compose_instrumental_skips_lyrics() -> None:
     agent = build_agent()
 
     response = agent.compose(
+        TEST_USER_ID,
         CompositionRequest(
-            idea="做一段城市夜景感的伴奏。",
+            idea="Make a cinematic night-drive instrumental.",
             mode=SongMode.instrumental,
             render=True,
-        )
+        ),
     )
 
     assert response.project.lyrics is None
@@ -77,14 +83,15 @@ def test_compose_instrumental_skips_lyrics() -> None:
 def test_revision_preserves_project_and_appends_feedback() -> None:
     agent = build_agent()
     created = agent.compose(
+        TEST_USER_ID,
         CompositionRequest(
-            idea="写一首中文流行歌。",
+            idea="Write a Mandarin pop song.",
             mode=SongMode.full_song,
             render=False,
-        )
+        ),
     )
 
-    feedback = "副歌更洗脑一点，主歌更口语化。"
+    feedback = "Make the chorus more catchy and the verse more conversational."
     revised = agent.revise(
         created.project.project_id,
         RevisionRequest(
@@ -101,11 +108,12 @@ def test_revision_preserves_project_and_appends_feedback() -> None:
 def test_render_project_allows_lyrics_first_flow_to_continue() -> None:
     agent = build_agent()
     created = agent.compose(
+        TEST_USER_ID,
         CompositionRequest(
-            idea="先写一版中文歌词，确认方向以后再出歌。",
+            idea="Draft lyrics first, then render later.",
             mode=SongMode.lyrics_only,
             render=False,
-        )
+        ),
     )
 
     rendered = agent.render_project(
@@ -123,17 +131,18 @@ def test_render_project_allows_lyrics_first_flow_to_continue() -> None:
 def test_replace_section_uses_existing_render() -> None:
     agent = build_agent()
     created = agent.compose(
+        TEST_USER_ID,
         CompositionRequest(
-            idea="做一首电子流行歌。",
+            idea="Make an electronic pop track.",
             mode=SongMode.full_song,
             render=True,
-        )
+        ),
     )
 
     replaced = agent.replace_section(
         created.project.project_id,
         SectionReplaceRequest(
-            feedback="第二段换成更明显的吉他 lead。",
+            feedback="Replace the second section with a more obvious lead.",
             infill_start_seconds=45,
             infill_end_seconds=65,
         ),
@@ -146,17 +155,18 @@ def test_replace_section_uses_existing_render() -> None:
 def test_extend_track_returns_extended_render() -> None:
     agent = build_agent()
     created = agent.compose(
+        TEST_USER_ID,
         CompositionRequest(
-            idea="做一首适合短视频 montage 的伴奏。",
+            idea="Make an instrumental for a montage sequence.",
             mode=SongMode.instrumental,
             render=True,
-        )
+        ),
     )
 
     extended = agent.extend_track(
         created.project.project_id,
         ExtendTrackRequest(
-            feedback="在 60 秒后继续推进，鼓再抬一点。",
+            feedback="Continue after 60 seconds and push the drums harder.",
             continue_at_seconds=60,
         ),
     )
@@ -169,15 +179,16 @@ def test_extend_track_returns_extended_render() -> None:
 def test_ensure_project_score_regenerates_missing_score() -> None:
     agent = build_agent()
     created = agent.compose(
+        TEST_USER_ID,
         CompositionRequest(
             idea="Write a reflective pop ballad.",
             mode=SongMode.full_song,
             render=False,
-        )
+        ),
     )
 
     created.project.score = None
-    agent.store.save(created.project)
+    agent.store.save_project(created.project)
 
     refreshed = agent.ensure_project_score(created.project.project_id)
 

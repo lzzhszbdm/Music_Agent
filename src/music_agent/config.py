@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -14,6 +14,7 @@ class Settings(BaseSettings):
 
     app_name: str = "Music Agent MVP"
     use_mocks: bool = Field(default=True, alias="MUSIC_AGENT_USE_MOCKS")
+    project_store_backend: Literal["auto", "memory", "mysql"] = Field(default="auto", alias="MUSIC_AGENT_STORE_BACKEND")
 
     openai_api_key: Optional[str] = Field(default=None, alias="OPENAI_API_KEY")
     openai_model: str = Field(default="gpt-5.1", alias="OPENAI_MODEL")
@@ -27,6 +28,15 @@ class Settings(BaseSettings):
     suno_poll_interval_seconds: int = Field(default=5, alias="SUNO_POLL_INTERVAL_SECONDS")
     suno_max_wait_seconds: int = Field(default=180, alias="SUNO_MAX_WAIT_SECONDS")
 
+    mysql_host: Optional[str] = Field(default=None, alias="MYSQL_HOST")
+    mysql_port: int = Field(default=3306, alias="MYSQL_PORT")
+    mysql_user: Optional[str] = Field(default=None, alias="MYSQL_USER")
+    mysql_password: Optional[str] = Field(default=None, alias="MYSQL_PASSWORD")
+    mysql_database: Optional[str] = Field(default=None, alias="MYSQL_DATABASE")
+    mysql_table: str = Field(default="composition_projects", alias="MYSQL_TABLE")
+    mysql_connect_timeout_seconds: int = Field(default=5, alias="MYSQL_CONNECT_TIMEOUT_SECONDS")
+    bootstrap_users: str = Field(default="", alias="MUSIC_AGENT_BOOTSTRAP_USERS")
+
     @property
     def has_openai(self) -> bool:
         return bool(self.openai_api_key)
@@ -34,6 +44,10 @@ class Settings(BaseSettings):
     @property
     def has_suno(self) -> bool:
         return bool(self.suno_api_key)
+
+    @property
+    def mysql_configured(self) -> bool:
+        return bool(self.mysql_host and self.mysql_user and self.mysql_database)
 
 
 @lru_cache

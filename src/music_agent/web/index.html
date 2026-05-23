@@ -16,6 +16,53 @@
     <div class="page-noise"></div>
     <div class="page-grid"></div>
 
+    <section class="shell session-dock">
+      <article class="panel session-panel">
+        <div class="panel-head compact-head">
+          <p class="panel-kicker">Access</p>
+          <h2>账号登录</h2>
+        </div>
+        <div class="session-layout">
+          <form id="login-form" class="stack session-form">
+            <div class="grid-two">
+              <label class="field">
+                <span>用户名</span>
+                <input id="login-username" name="username" type="text" autocomplete="username" placeholder="输入分发给你的账号" />
+              </label>
+              <label class="field">
+                <span>密码</span>
+                <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="输入账号密码" />
+              </label>
+            </div>
+            <div class="action-row">
+              <button type="submit" class="button button-primary">登录工作台</button>
+              <button type="button" class="button button-ghost" id="logout-btn">退出登录</button>
+            </div>
+          </form>
+
+          <div class="surface identity-card">
+            <div class="surface-head">
+              <h3>当前身份</h3>
+              <span class="small-chip" id="session-state-chip">未登录</span>
+            </div>
+            <div class="identity-grid">
+              <div>
+                <span class="meta-label">Display Name</span>
+                <strong id="current-display-name">-</strong>
+              </div>
+              <div>
+                <span class="meta-label">Username</span>
+                <strong id="current-username">-</strong>
+              </div>
+            </div>
+            <p class="identity-note">
+              账号由管理员统一分发。登录后，你创建的歌曲项目只会保存在你自己的工作区里。
+            </p>
+          </div>
+        </div>
+      </article>
+    </section>
+
     <header class="hero shell">
       <div class="hero-copy">
         <p class="eyebrow">Music Agent Studio</p>
@@ -355,10 +402,24 @@
       </article>
     </section>
 
+    <section class="shell library-bay">
+      <article class="panel library-panel">
+        <div class="panel-head compact-head">
+          <p class="panel-kicker">My Library</p>
+          <h2>我的项目</h2>
+        </div>
+        <div class="library-toolbar">
+          <p class="library-note">只显示当前登录用户创建的歌曲项目。</p>
+          <button id="refresh-projects-btn" type="button" class="button button-ghost compact">刷新列表</button>
+        </div>
+        <div id="project-library" class="project-library empty-state">登录后，这里会显示你的项目列表。</div>
+      </article>
+    </section>
+
     <footer class="shell footer-note">
       <p>先把制作决策定清楚，再调用昂贵工具，这才像一个会控预算的音乐代理。</p>
     </footer>
 
-    <script src="/static/app.js" defer></script>
+    <script src="/static/app.js?v=20260523b" defer></script>
   </body>
 </html>

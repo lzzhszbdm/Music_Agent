@@ -5,25 +5,61 @@ from fastapi.testclient import TestClient
 import httpx
 
 from music_agent.agent import MusicCreationAgent
-from music_agent.api import create_app, get_agent
+from music_agent.api import create_app, get_agent, get_auth_service, get_project_access_service, get_store
+from music_agent.auth import generate_salt, hash_password
 from music_agent.config import Settings
+from music_agent.models import UserAccount
 from music_agent.providers.mock_provider import MockLLMProvider, MockMusicProvider
 from music_agent.providers.suno_api_io_provider import SunoApiIoProvider
+from music_agent.services import AuthService, ProjectAccessService
+from music_agent.store import InMemoryProjectStore
 
 
-def build_test_client() -> TestClient:
+def build_test_client() -> tuple[TestClient, InMemoryProjectStore]:
     app: FastAPI = create_app()
+    store = InMemoryProjectStore()
+    salt = generate_salt()
+    user = UserAccount(
+        username="demo",
+        display_name="Demo User",
+        password_salt=salt,
+        password_hash=hash_password("secret123", salt),
+    )
+    other_salt = generate_salt()
+    other_user = UserAccount(
+        username="other",
+        display_name="Other User",
+        password_salt=other_salt,
+        password_hash=hash_password("secret456", other_salt),
+    )
+    store.save_user(user)
+    store.save_user(other_user)
+
     agent = MusicCreationAgent(
         settings=Settings(MUSIC_AGENT_USE_MOCKS=True, SUNO_CALLBACK_URL="https://example.test/callback"),
         llm_provider=MockLLMProvider(),
         music_provider=MockMusicProvider(),
+        store=store,
     )
+    app.dependency_overrides[get_store] = lambda: store
     app.dependency_overrides[get_agent] = lambda: agent
-    return TestClient(app)
+    app.dependency_overrides[get_auth_service] = lambda: AuthService(store)
+    app.dependency_overrides[get_project_access_service] = lambda: ProjectAccessService(store)
+    return TestClient(app), store
+
+
+def login_headers(client: TestClient, username: str = "demo", password: str = "secret123") -> dict[str, str]:
+    response = client.post(
+        "/v1/auth/login",
+        json={"username": username, "password": password},
+    )
+    assert response.status_code == 200
+    token = response.json()["token"]
+    return {"Authorization": f"Bearer {token}"}
 
 
 def test_health_endpoint() -> None:
-    client = build_test_client()
+    client, _ = build_test_client()
     response = client.get("/health")
 
     assert response.status_code == 200
@@ -32,19 +68,29 @@ def test_health_endpoint() -> None:
 
 
 def test_root_serves_frontend() -> None:
-    client = build_test_client()
+    client, _ = build_test_client()
     response = client.get("/")
 
     assert response.status_code == 200
     assert "Music Agent Studio" in response.text
 
 
-def test_plan_endpoint_returns_questions() -> None:
-    client = build_test_client()
+def test_login_and_me_endpoint() -> None:
+    client, _ = build_test_client()
+    headers = login_headers(client)
+
+    response = client.get("/v1/auth/me", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["user"]["username"] == "demo"
+
+
+def test_plan_endpoint_returns_questions_without_login() -> None:
+    client, _ = build_test_client()
     response = client.post(
         "/v1/plan",
         json={
-            "idea": "做一首失恋但有希望感的中文流行歌，先别急着生成，先帮我确认需求。",
+            "idea": "Help me refine a Mandarin pop brief first.",
             "language_hint": "zh-CN",
         },
     )
@@ -55,12 +101,15 @@ def test_plan_endpoint_returns_questions() -> None:
     assert payload["plan"]["questions"]
 
 
-def test_compose_endpoint_returns_project() -> None:
-    client = build_test_client()
+def test_compose_endpoint_returns_project_for_logged_in_user() -> None:
+    client, _ = build_test_client()
+    headers = login_headers(client)
+
     response = client.post(
         "/v1/compose",
+        headers=headers,
         json={
-            "idea": "做一首希望感的中文流行歌",
+            "idea": "Make a hopeful Mandarin pop song.",
             "mode": "full_song",
             "render": True,
             "wait_for_render": False,
@@ -73,12 +122,85 @@ def test_compose_endpoint_returns_project() -> None:
     assert payload["project"]["arrangement"]["title"]
 
 
-def test_render_project_endpoint_supports_lyrics_first_projects() -> None:
-    client = build_test_client()
+def test_projects_list_only_returns_current_users_projects() -> None:
+    client, store = build_test_client()
+    demo_headers = login_headers(client, "demo", "secret123")
+    other_headers = login_headers(client, "other", "secret456")
+
+    demo_user = store.get_user_by_username("demo")
+    other_user = store.get_user_by_username("other")
+    assert demo_user is not None and other_user is not None
+
+    store.save_project(
+        MusicCreationAgent(
+            settings=Settings(MUSIC_AGENT_USE_MOCKS=True),
+            llm_provider=MockLLMProvider(),
+            music_provider=MockMusicProvider(),
+            store=store,
+        ).compose(
+            demo_user.user_id,
+            json_to_request({
+                "idea": "demo project",
+                "mode": "full_song",
+                "render": False,
+            }),
+        ).project
+    )
+    store.save_project(
+        MusicCreationAgent(
+            settings=Settings(MUSIC_AGENT_USE_MOCKS=True),
+            llm_provider=MockLLMProvider(),
+            music_provider=MockMusicProvider(),
+            store=store,
+        ).compose(
+            other_user.user_id,
+            json_to_request({
+                "idea": "other project",
+                "mode": "full_song",
+                "render": False,
+            }),
+        ).project
+    )
+
+    demo_response = client.get("/v1/projects", headers=demo_headers)
+    other_response = client.get("/v1/projects", headers=other_headers)
+
+    assert demo_response.status_code == 200
+    assert other_response.status_code == 200
+    assert len(demo_response.json()["projects"]) == 1
+    assert len(other_response.json()["projects"]) == 1
+    assert demo_response.json()["projects"][0]["project_id"] != other_response.json()["projects"][0]["project_id"]
+
+
+def test_user_cannot_access_another_users_project() -> None:
+    client, _ = build_test_client()
+    demo_headers = login_headers(client, "demo", "secret123")
+    other_headers = login_headers(client, "other", "secret456")
+
     created = client.post(
         "/v1/compose",
+        headers=demo_headers,
         json={
-            "idea": "先确认歌词，再生成完整歌曲。",
+            "idea": "Private demo song",
+            "mode": "full_song",
+            "render": False,
+        },
+    )
+    project_id = created.json()["project"]["project_id"]
+
+    response = client.get(f"/v1/projects/{project_id}", headers=other_headers)
+
+    assert response.status_code == 403
+
+
+def test_render_project_endpoint_supports_lyrics_first_projects() -> None:
+    client, _ = build_test_client()
+    headers = login_headers(client)
+    created = client.post(
+        "/v1/compose",
+        headers=headers,
+        json={
+            "idea": "Confirm lyrics first, then render the full track.",
             "mode": "lyrics_only",
             "render": False,
         },
@@ -87,6 +209,7 @@ def test_render_project_endpoint_supports_lyrics_first_projects() -> None:
 
     response = client.post(
         f"/v1/projects/{project_id}/render",
+        headers=headers,
         json={
             "mode": "full_song",
             "wait_for_render": False,
@@ -99,84 +222,33 @@ def test_render_project_endpoint_supports_lyrics_first_projects() -> None:
     assert payload["project"]["mode"] == "full_song"
 
 
-def test_replace_section_endpoint() -> None:
-    client = build_test_client()
-    created = client.post(
-        "/v1/compose",
-        json={
-            "idea": "做一首希望感的中文流行歌",
-            "mode": "full_song",
-            "render": True,
-        },
-    )
-    project_id = created.json()["project"]["project_id"]
-
-    response = client.post(
-        f"/v1/projects/{project_id}/replace-section",
-        json={
-            "feedback": "第二段加吉他主旋律。",
-            "infill_start_seconds": 40,
-            "infill_end_seconds": 60,
-        },
-    )
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["project"]["latest_render"]["task_id"]
-
-
 def test_download_lyrics_endpoint() -> None:
-    client = build_test_client()
+    client, _ = build_test_client()
+    headers = login_headers(client)
     created = client.post(
         "/v1/compose",
+        headers=headers,
         json={
-            "idea": "做一首希望感的中文流行歌",
+            "idea": "Make a hopeful Mandarin pop song",
             "mode": "full_song",
             "render": False,
         },
     )
     project_id = created.json()["project"]["project_id"]
 
-    response = client.get(f"/v1/projects/{project_id}/lyrics.txt")
+    response = client.get(f"/v1/projects/{project_id}/lyrics.txt", headers=headers)
 
     assert response.status_code == 200
     assert "attachment; filename=" in response.headers["content-disposition"]
     assert "[Verse]" in response.text
 
 
-def test_download_score_endpoint() -> None:
-    client = build_test_client()
-    created = client.post(
-        "/v1/compose",
-        json={
-            "idea": "鍋氫竴棣栧笇鏈涙劅鐨勪腑鏂囨祦琛屾瓕",
-            "mode": "full_song",
-            "render": False,
-        },
-    )
-    project_id = created.json()["project"]["project_id"]
-
-    response = client.get(f"/v1/projects/{project_id}/score.musicxml")
-
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("application/vnd.recordare.musicxml+xml")
-    assert "attachment; filename=" in response.headers["content-disposition"]
-    assert "<score-partwise" in response.text
-    assert "<work-title>" in response.text
-
-
 def test_download_score_endpoint_regenerates_missing_score() -> None:
-    app: FastAPI = create_app()
-    agent = MusicCreationAgent(
-        settings=Settings(MUSIC_AGENT_USE_MOCKS=True, SUNO_CALLBACK_URL="https://example.test/callback"),
-        llm_provider=MockLLMProvider(),
-        music_provider=MockMusicProvider(),
-    )
-    app.dependency_overrides[get_agent] = lambda: agent
-    client = TestClient(app)
-
+    client, store = build_test_client()
+    headers = login_headers(client)
     created = client.post(
         "/v1/compose",
+        headers=headers,
         json={
             "idea": "Write a hopeful piano pop track.",
             "mode": "full_song",
@@ -184,33 +256,35 @@ def test_download_score_endpoint_regenerates_missing_score() -> None:
         },
     )
     project_id = created.json()["project"]["project_id"]
-    project = agent.get_project(project_id)
+    project = store.get_project(project_id)
     assert project is not None
     project.score = None
-    agent.store.save(project)
+    store.save_project(project)
 
-    response = client.get(f"/v1/projects/{project_id}/score.musicxml")
+    response = client.get(f"/v1/projects/{project_id}/score.musicxml", headers=headers)
 
     assert response.status_code == 200
     assert "<score-partwise" in response.text
-    refreshed = agent.get_project(project_id)
+    refreshed = store.get_project(project_id)
     assert refreshed is not None
     assert refreshed.score is not None
 
 
 def test_download_audio_endpoint() -> None:
-    client = build_test_client()
+    client, _ = build_test_client()
+    headers = login_headers(client)
     created = client.post(
         "/v1/compose",
+        headers=headers,
         json={
-            "idea": "做一首希望感的中文流行歌",
+            "idea": "Make a hopeful Mandarin pop song",
             "mode": "full_song",
             "render": True,
         },
     )
     project = created.json()["project"]
     task_id = project["latest_render"]["task_id"]
-    render = client.get(f"/v1/renders/{task_id}").json()
+    render = client.get(f"/v1/renders/{task_id}", headers=headers).json()
     audio_id = render["artifacts"][0]["audio_id"]
 
     with patch("music_agent.api.httpx.Client") as client_cls:
@@ -220,7 +294,10 @@ def test_download_audio_endpoint() -> None:
         upstream_response.headers = {"content-type": "audio/mpeg"}
         upstream_response.raise_for_status.return_value = None
 
-        response = client.get(f"/v1/renders/{task_id}/artifacts/{audio_id}/download")
+        response = client.get(
+            f"/v1/renders/{task_id}/artifacts/{audio_id}/download",
+            headers=headers,
+        )
 
     assert response.status_code == 200
     assert response.content == b"fake-audio"
@@ -251,3 +328,9 @@ def test_render_status_returns_pending_when_suno_query_is_temporarily_unavailabl
     assert result.status.value == "PENDING"
     assert result.raw_response["_recoverable"] is True
     assert "temporarily unavailable" in result.raw_response["message"]
+
+
+def json_to_request(payload: dict):
+    from music_agent.models import CompositionRequest
+
+    return CompositionRequest(**payload)

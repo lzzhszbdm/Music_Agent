@@ -3,9 +3,21 @@ const state = {
   project: null,
   currentPlanStep: 0,
   planAnswers: {},
+  authToken: localStorage.getItem("musicAgentToken") || "",
+  currentUser: null,
+  projectLibrary: [],
 };
 
 const elements = {
+  loginForm: document.getElementById("login-form"),
+  logoutBtn: document.getElementById("logout-btn"),
+  loginUsername: document.getElementById("login-username"),
+  loginPassword: document.getElementById("login-password"),
+  sessionStateChip: document.getElementById("session-state-chip"),
+  currentDisplayName: document.getElementById("current-display-name"),
+  currentUsername: document.getElementById("current-username"),
+  refreshProjectsBtn: document.getElementById("refresh-projects-btn"),
+  projectLibrary: document.getElementById("project-library"),
   planForm: document.getElementById("plan-form"),
   renderProjectForm: document.getElementById("render-project-form"),
   reviseForm: document.getElementById("revise-form"),
@@ -68,28 +80,13 @@ function setMessage(text, tone = "default") {
   elements.messageBox.innerHTML = `<span class="console-dot"></span><p>${escapeHtml(text)}</p>`;
 }
 
-function projectEndpoint() {
-  if (!state.project?.project_id) {
-    throw new Error("当前还没有可操作的项目，请先完成一次生成。");
-  }
-  return `/v1/projects/${state.project.project_id}`;
-}
-
-async function apiRequest(url, options = {}) {
-  const response = await fetch(url, {
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    },
-    ...options,
-  });
-
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const detail = data?.detail || data?.message || "请求失败";
-    throw new Error(detail);
-  }
-  return data;
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
 }
 
 function splitReferences(value) {
@@ -103,13 +100,134 @@ function unique(items) {
   return [...new Set(items.filter(Boolean))];
 }
 
-function escapeHtml(value) {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
+function requireAuth() {
+  if (!state.authToken) {
+    throw new Error("请先登录后再操作项目。");
+  }
+}
+
+function authHeaders(headers = {}) {
+  const nextHeaders = { ...headers };
+  if (state.authToken) {
+    nextHeaders.Authorization = `Bearer ${state.authToken}`;
+  }
+  return nextHeaders;
+}
+
+async function apiRequest(url, options = {}) {
+  const isFormData = options.body instanceof FormData;
+  const response = await fetch(url, {
+    headers: {
+      ...(isFormData ? {} : { "Content-Type": "application/json" }),
+      ...authHeaders(options.headers || {}),
+    },
+    ...options,
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = data?.detail || data?.message || "请求失败";
+    if (response.status === 401) {
+      clearAuthState();
+      renderSessionState();
+      renderProjectLibrary([]);
+    }
+    throw new Error(detail);
+  }
+  return data;
+}
+
+function clearAuthState() {
+  state.authToken = "";
+  state.currentUser = null;
+  localStorage.removeItem("musicAgentToken");
+}
+
+function saveAuthToken(token) {
+  state.authToken = token;
+  localStorage.setItem("musicAgentToken", token);
+}
+
+function renderSessionState() {
+  if (!state.currentUser) {
+    elements.sessionStateChip.textContent = "未登录";
+    elements.currentDisplayName.textContent = "-";
+    elements.currentUsername.textContent = "-";
+    return;
+  }
+
+  elements.sessionStateChip.textContent = "已登录";
+  elements.currentDisplayName.textContent = state.currentUser.display_name || "-";
+  elements.currentUsername.textContent = state.currentUser.username || "-";
+}
+
+function renderProjectLibrary(projects) {
+  state.projectLibrary = projects || [];
+  if (!state.currentUser) {
+    elements.projectLibrary.classList.add("empty-state");
+    elements.projectLibrary.textContent = "登录后，这里会显示你的项目列表。";
+    return;
+  }
+  if (!projects?.length) {
+    elements.projectLibrary.classList.add("empty-state");
+    elements.projectLibrary.textContent = "你还没有保存的项目。先生成一首歌，项目就会落到你的个人空间里。";
+    return;
+  }
+
+  elements.projectLibrary.classList.remove("empty-state");
+  elements.projectLibrary.innerHTML = projects
+    .map(
+      (project) => `
+        <article class="project-card">
+          <div>
+            <h4>${escapeHtml(project.title || "未命名作品")}</h4>
+            <p>${escapeHtml(project.genre || "-")} · ${escapeHtml(project.mode || "-")}</p>
+            <div class="project-meta">
+              <span>ID ${escapeHtml(project.project_id)}</span>
+              <span>${escapeHtml(project.render_status || "未渲染")}</span>
+              <span>${project.has_lyrics ? "有歌词" : "无歌词"}</span>
+            </div>
+          </div>
+          <div class="project-card-actions">
+            <button type="button" class="button button-secondary compact" data-project-id="${escapeHtml(project.project_id)}">打开项目</button>
+          </div>
+        </article>
+      `,
+    )
+    .join("");
+}
+
+async function loadCurrentUser() {
+  if (!state.authToken) {
+    clearAuthState();
+    renderSessionState();
+    return;
+  }
+
+  try {
+    const data = await apiRequest("/v1/auth/me");
+    state.currentUser = data.user;
+    renderSessionState();
+    await refreshProjectLibrary();
+  } catch (error) {
+    setMessage(error.message, "error");
+  }
+}
+
+async function refreshProjectLibrary() {
+  if (!state.authToken) {
+    renderProjectLibrary([]);
+    return;
+  }
+  const data = await apiRequest("/v1/projects");
+  renderProjectLibrary(data.projects || []);
+}
+
+function projectEndpoint() {
+  if (!state.project?.project_id) {
+    throw new Error("当前还没有可操作的项目，请先完成一次生成。");
+  }
+  return `/v1/projects/${state.project.project_id}`;
 }
 
 function updatePlanProgress() {
@@ -146,7 +264,7 @@ function ensureCurrentQuestionAnswered() {
 }
 
 function renderCompletedPlanSteps() {
-  const completed = (state.plan?.questions || [])
+  return (state.plan?.questions || [])
     .slice(0, state.currentPlanStep)
     .map((question) => {
       const answer = getStoredAnswer(question.key);
@@ -163,8 +281,6 @@ function renderCompletedPlanSteps() {
       `;
     })
     .join("");
-
-  return completed;
 }
 
 function renderCurrentPlanStep() {
@@ -444,7 +560,7 @@ function renderArtifacts(render) {
     .map((artifact) => {
       const audio = artifact.audio_url ? `<audio controls preload="none" src="${artifact.audio_url}"></audio>` : "";
       const links = [
-        artifact.audio_url && render?.task_id
+        render?.task_id
           ? `<a class="button button-secondary compact" href="/v1/renders/${encodeURIComponent(render.task_id)}/artifacts/${encodeURIComponent(artifact.audio_id)}/download">下载真实音频</a>`
           : "",
         artifact.audio_url ? `<a href="${artifact.audio_url}" target="_blank" rel="noreferrer">打开音频</a>` : "",
@@ -485,9 +601,7 @@ function renderProject(project) {
   elements.specKey.textContent = project.spec?.key || "-";
   elements.specVocal.textContent = project.spec?.vocal_style || (project.mode === "instrumental" ? "Instrumental" : "-");
 
-  if (elements.projectRenderMode) {
-    elements.projectRenderMode.value = project.mode === "instrumental" ? "instrumental" : "full_song";
-  }
+  elements.projectRenderMode.value = project.mode === "instrumental" ? "instrumental" : "full_song";
 
   if (project.project_id && project.lyrics?.candidates?.length) {
     elements.lyricsDownloadBtn.href = `/v1/projects/${project.project_id}/lyrics.txt`;
@@ -499,11 +613,11 @@ function renderProject(project) {
     elements.lyricsDownloadBtn.setAttribute("aria-disabled", "true");
   }
 
-  if (elements.scoreDownloadBtn && project.project_id) {
+  if (project.project_id) {
     elements.scoreDownloadBtn.href = `/v1/projects/${project.project_id}/score.musicxml`;
     elements.scoreDownloadBtn.classList.remove("is-disabled-link");
     elements.scoreDownloadBtn.removeAttribute("aria-disabled");
-  } else if (elements.scoreDownloadBtn) {
+  } else {
     elements.scoreDownloadBtn.href = "#";
     elements.scoreDownloadBtn.classList.add("is-disabled-link");
     elements.scoreDownloadBtn.setAttribute("aria-disabled", "true");
@@ -517,6 +631,45 @@ function renderProject(project) {
     document.getElementById("extend-audio-id").placeholder = artifact.audio_id;
     document.getElementById("replace-audio-id").placeholder = artifact.audio_id;
   }
+}
+
+async function handleLogin(event) {
+  event.preventDefault();
+  const submit = event.submitter || elements.loginForm.querySelector('button[type="submit"]');
+  try {
+    submit.disabled = true;
+    setMessage("正在验证账号并载入你的个人工作台。", "loading");
+    const data = await apiRequest("/v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify({
+        username: elements.loginUsername.value.trim(),
+        password: elements.loginPassword.value,
+      }),
+      headers: {},
+    });
+    saveAuthToken(data.token);
+    state.currentUser = data.user;
+    renderSessionState();
+    elements.loginPassword.value = "";
+    await refreshProjectLibrary();
+    setMessage(data.message || "登录成功。你的项目空间已经就绪。", "success");
+  } catch (error) {
+    setMessage(error.message, "error");
+  } finally {
+    submit.disabled = false;
+  }
+}
+
+async function handleLogout() {
+  try {
+    await apiRequest("/v1/auth/logout", { method: "POST" });
+  } catch (_error) {
+    // Ignore logout transport failures and clear local state anyway.
+  }
+  clearAuthState();
+  renderSessionState();
+  renderProjectLibrary([]);
+  setMessage("已退出登录。重新登录后才能读取和保存你的项目。", "success");
 }
 
 async function handlePlan(event) {
@@ -641,6 +794,7 @@ handlePlanQuestionInteraction.autoAdvanceTimer = null;
 async function handleGenerateFromPlan() {
   const button = elements.generateFromPlanBtn;
   try {
+    requireAuth();
     button.disabled = true;
     const payload = buildComposePayload();
     const renderLabel = payload.render ? "并准备调用音乐生成" : "但这次只先保存规划";
@@ -651,6 +805,7 @@ async function handleGenerateFromPlan() {
       body: JSON.stringify(payload),
     });
     renderProject(data.project);
+    await refreshProjectLibrary();
     setMessage(data.message || "项目已创建。", "success");
   } catch (error) {
     setMessage(error.message, "error");
@@ -663,6 +818,7 @@ async function handleRenderProject(event) {
   event.preventDefault();
   const submit = event.submitter || elements.renderProjectForm.querySelector('button[type="submit"]');
   try {
+    requireAuth();
     submit.disabled = true;
     setMessage("正在基于当前确认好的歌词和编曲方案发起正式生成。", "loading");
     const data = await apiRequest(`${projectEndpoint()}/render`, {
@@ -673,6 +829,7 @@ async function handleRenderProject(event) {
       }),
     });
     renderProject(data.project);
+    await refreshProjectLibrary();
     setMessage(data.message || "曲目生成任务已发起。", "success");
   } catch (error) {
     setMessage(error.message, "error");
@@ -684,6 +841,7 @@ async function handleRenderProject(event) {
 async function handleRevise(event) {
   event.preventDefault();
   try {
+    requireAuth();
     setMessage("正在根据你的反馈重新打磨这首歌。", "loading");
     const feedback = document.getElementById("revise-feedback").value.trim();
     const data = await apiRequest(`${projectEndpoint()}/revise`, {
@@ -695,6 +853,7 @@ async function handleRevise(event) {
       }),
     });
     renderProject(data.project);
+    await refreshProjectLibrary();
     setMessage(data.message || "修订完成。", "success");
   } catch (error) {
     setMessage(error.message, "error");
@@ -704,6 +863,7 @@ async function handleRevise(event) {
 async function handleExtend(event) {
   event.preventDefault();
   try {
+    requireAuth();
     setMessage("正在请求延长版本，让歌曲继续往前走。", "loading");
     const data = await apiRequest(`${projectEndpoint()}/extend`, {
       method: "POST",
@@ -715,6 +875,7 @@ async function handleExtend(event) {
       }),
     });
     renderProject(data.project);
+    await refreshProjectLibrary();
     setMessage(data.message || "已发起续写。", "success");
   } catch (error) {
     setMessage(error.message, "error");
@@ -724,6 +885,7 @@ async function handleExtend(event) {
 async function handleReplace(event) {
   event.preventDefault();
   try {
+    requireAuth();
     setMessage("正在尝试发起片段替换。", "loading");
     const data = await apiRequest(`${projectEndpoint()}/replace-section`, {
       method: "POST",
@@ -736,6 +898,7 @@ async function handleReplace(event) {
       }),
     });
     renderProject(data.project);
+    await refreshProjectLibrary();
     setMessage(data.message || "片段替换任务已创建。", "success");
   } catch (error) {
     setMessage(error.message, "error");
@@ -744,6 +907,7 @@ async function handleReplace(event) {
 
 async function pollRender() {
   try {
+    requireAuth();
     const taskId = state.project?.latest_render?.task_id;
     if (!taskId) {
       throw new Error("当前项目还没有可轮询的渲染任务。");
@@ -765,14 +929,15 @@ async function pollRender() {
   }
 }
 
-async function loadProject() {
-  const projectId = window.prompt("输入要读取的 Project ID");
-  if (!projectId) {
+async function loadProject(projectId) {
+  const nextProjectId = projectId || window.prompt("输入要读取的 Project ID");
+  if (!nextProjectId) {
     return;
   }
   try {
+    requireAuth();
     setMessage("正在读取项目。", "loading");
-    const data = await apiRequest(`/v1/projects/${projectId}`);
+    const data = await apiRequest(`/v1/projects/${nextProjectId}`);
     renderProject(data.project);
     setMessage(data.message || "项目已加载。", "success");
   } catch (error) {
@@ -780,6 +945,18 @@ async function loadProject() {
   }
 }
 
+function handleLibraryClick(event) {
+  const button = event.target.closest("[data-project-id]");
+  if (!button) {
+    return;
+  }
+  loadProject(button.getAttribute("data-project-id"));
+}
+
+elements.loginForm.addEventListener("submit", handleLogin);
+elements.logoutBtn.addEventListener("click", handleLogout);
+elements.refreshProjectsBtn.addEventListener("click", () => refreshProjectLibrary().catch((error) => setMessage(error.message, "error")));
+elements.projectLibrary.addEventListener("click", handleLibraryClick);
 elements.planForm.addEventListener("submit", handlePlan);
 elements.renderProjectForm.addEventListener("submit", handleRenderProject);
 elements.reviewPlanBtn.addEventListener("click", handleReviewPlan);
@@ -793,6 +970,9 @@ elements.reviseForm.addEventListener("submit", handleRevise);
 elements.extendForm.addEventListener("submit", handleExtend);
 elements.replaceForm.addEventListener("submit", handleReplace);
 elements.pollRenderBtn.addEventListener("click", pollRender);
-elements.loadProjectBtn.addEventListener("click", loadProject);
+elements.loadProjectBtn.addEventListener("click", () => loadProject());
 
-setMessage("计划模式已就绪。先写下你的想法，我会先帮你把需求确认清楚。");
+renderSessionState();
+renderProjectLibrary([]);
+loadCurrentUser().catch((error) => setMessage(error.message, "error"));
+setMessage("计划模式已就绪。先登录你的账号，然后开始确认需求并保存到你自己的项目空间。");

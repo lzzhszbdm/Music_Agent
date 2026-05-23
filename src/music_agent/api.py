@@ -1,36 +1,80 @@
 from __future__ import annotations
 
+import json
 from functools import lru_cache
 from pathlib import Path
 import re
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from music_agent.agent import MusicCreationAgent
+from music_agent.bootstrap import bootstrap_users
 from music_agent.config import Settings, get_settings
 from music_agent.models import (
+    AuthResponse,
     CompositionRequest,
     CompositionResponse,
     ExtendTrackRequest,
+    LoginRequest,
+    MessageResponse,
     PlanningRequest,
     PlanningResponse,
+    ProjectListResponse,
     ProjectRenderRequest,
+    PublicUser,
     RenderResult,
     RevisionRequest,
     SectionReplaceRequest,
+    UserResponse,
 )
 from music_agent.providers import build_providers
 from music_agent.score_export import render_musicxml
+from music_agent.store import ProjectStore, build_project_store
+from music_agent.services import (
+    AuthService,
+    AuthenticationError,
+    AuthorizationError,
+    ProjectAccessService,
+    bearer_token_from_header,
+)
+
+
+@lru_cache
+def get_store() -> ProjectStore:
+    settings = get_settings()
+    store = build_project_store(settings)
+    bootstrap_users(settings, store)
+    return store
 
 
 @lru_cache
 def get_agent() -> MusicCreationAgent:
     settings = get_settings()
     llm_provider, music_provider = build_providers(settings)
-    return MusicCreationAgent(settings=settings, llm_provider=llm_provider, music_provider=music_provider)
+    return MusicCreationAgent(settings=settings, llm_provider=llm_provider, music_provider=music_provider, store=get_store())
+
+
+@lru_cache
+def get_auth_service() -> AuthService:
+    return AuthService(get_store())
+
+
+@lru_cache
+def get_project_access_service() -> ProjectAccessService:
+    return ProjectAccessService(get_store())
+
+
+def require_current_user(
+    authorization: str | None = Header(default=None),
+    auth_service: AuthService = Depends(get_auth_service),
+) -> PublicUser:
+    try:
+        return auth_service.get_user_from_token(bearer_token_from_header(authorization))
+    except AuthenticationError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
 
 
 def create_app() -> FastAPI:
@@ -52,15 +96,55 @@ def create_app() -> FastAPI:
             "use_mocks": config.use_mocks,
             "openai_configured": config.has_openai,
             "suno_configured": config.has_suno,
+            "mysql_configured": config.mysql_configured,
         }
+
+    @app.post("/v1/auth/login", response_model=AuthResponse)
+    async def login(
+        request: Request,
+        auth_service: AuthService = Depends(get_auth_service),
+    ) -> AuthResponse:
+        try:
+            payload = await request.json()
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            login_request = LoginRequest.model_validate(payload)
+            return auth_service.login(login_request)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=422, detail="Request body must be valid JSON.") from exc
+        except ValueError as exc:
+            if "validation error" in str(exc).lower():
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+        except AuthenticationError as exc:
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+    @app.post("/v1/auth/logout", response_model=MessageResponse)
+    def logout(
+        authorization: str | None = Header(default=None),
+        auth_service: AuthService = Depends(get_auth_service),
+    ) -> MessageResponse:
+        return auth_service.logout(bearer_token_from_header(authorization))
+
+    @app.get("/v1/auth/me", response_model=UserResponse)
+    def me(current_user: PublicUser = Depends(require_current_user)) -> UserResponse:
+        return UserResponse(user=current_user, message="Current user loaded successfully.")
+
+    @app.get("/v1/projects", response_model=ProjectListResponse)
+    def list_projects(
+        current_user: PublicUser = Depends(require_current_user),
+        access_service: ProjectAccessService = Depends(get_project_access_service),
+    ) -> ProjectListResponse:
+        return access_service.list_projects_for_user(current_user.user_id)
 
     @app.post("/v1/compose", response_model=CompositionResponse)
     def compose(
         request: CompositionRequest,
         agent: MusicCreationAgent = Depends(get_agent),
+        current_user: PublicUser = Depends(require_current_user),
     ) -> CompositionResponse:
         try:
-            return agent.compose(request)
+            return agent.compose(current_user.user_id, request)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -78,10 +162,15 @@ def create_app() -> FastAPI:
     def get_project(
         project_id: str,
         agent: MusicCreationAgent = Depends(get_agent),
+        current_user: PublicUser = Depends(require_current_user),
+        access_service: ProjectAccessService = Depends(get_project_access_service),
     ) -> CompositionResponse:
-        project = agent.get_project(project_id)
-        if not project:
+        try:
+            project = access_service.ensure_project_for_user(current_user.user_id, project_id)
+        except KeyError:
             raise HTTPException(status_code=404, detail="Project not found.")
+        except AuthorizationError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         return CompositionResponse(project=project, message="Project loaded successfully.")
 
     @app.post("/v1/projects/{project_id}/render", response_model=CompositionResponse)
@@ -89,11 +178,16 @@ def create_app() -> FastAPI:
         project_id: str,
         request: ProjectRenderRequest,
         agent: MusicCreationAgent = Depends(get_agent),
+        current_user: PublicUser = Depends(require_current_user),
+        access_service: ProjectAccessService = Depends(get_project_access_service),
     ) -> CompositionResponse:
         try:
+            access_service.ensure_project_for_user(current_user.user_id, project_id)
             return agent.render_project(project_id, request)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Project not found.") from exc
+        except AuthorizationError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -101,10 +195,15 @@ def create_app() -> FastAPI:
     def download_lyrics(
         project_id: str,
         agent: MusicCreationAgent = Depends(get_agent),
+        current_user: PublicUser = Depends(require_current_user),
+        access_service: ProjectAccessService = Depends(get_project_access_service),
     ) -> Response:
-        project = agent.get_project(project_id)
-        if not project:
+        try:
+            project = access_service.ensure_project_for_user(current_user.user_id, project_id)
+        except KeyError:
             raise HTTPException(status_code=404, detail="Project not found.")
+        except AuthorizationError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
 
         lyrics_text = _project_lyrics_text(project)
         if not lyrics_text:
@@ -121,11 +220,16 @@ def create_app() -> FastAPI:
     def download_score(
         project_id: str,
         agent: MusicCreationAgent = Depends(get_agent),
+        current_user: PublicUser = Depends(require_current_user),
+        access_service: ProjectAccessService = Depends(get_project_access_service),
     ) -> Response:
         try:
+            access_service.ensure_project_for_user(current_user.user_id, project_id)
             project = agent.ensure_project_score(project_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Project not found.") from exc
+        except AuthorizationError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -144,11 +248,16 @@ def create_app() -> FastAPI:
         project_id: str,
         request: RevisionRequest,
         agent: MusicCreationAgent = Depends(get_agent),
+        current_user: PublicUser = Depends(require_current_user),
+        access_service: ProjectAccessService = Depends(get_project_access_service),
     ) -> CompositionResponse:
         try:
+            access_service.ensure_project_for_user(current_user.user_id, project_id)
             return agent.revise(project_id, request)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Project not found.") from exc
+        except AuthorizationError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -157,11 +266,16 @@ def create_app() -> FastAPI:
         project_id: str,
         request: SectionReplaceRequest,
         agent: MusicCreationAgent = Depends(get_agent),
+        current_user: PublicUser = Depends(require_current_user),
+        access_service: ProjectAccessService = Depends(get_project_access_service),
     ) -> CompositionResponse:
         try:
+            access_service.ensure_project_for_user(current_user.user_id, project_id)
             return agent.replace_section(project_id, request)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Project not found.") from exc
+        except AuthorizationError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -170,11 +284,16 @@ def create_app() -> FastAPI:
         project_id: str,
         request: ExtendTrackRequest,
         agent: MusicCreationAgent = Depends(get_agent),
+        current_user: PublicUser = Depends(require_current_user),
+        access_service: ProjectAccessService = Depends(get_project_access_service),
     ) -> CompositionResponse:
         try:
+            access_service.ensure_project_for_user(current_user.user_id, project_id)
             return agent.extend_track(project_id, request)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Project not found.") from exc
+        except AuthorizationError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -182,9 +301,14 @@ def create_app() -> FastAPI:
     def get_render_status(
         task_id: str,
         agent: MusicCreationAgent = Depends(get_agent),
+        current_user: PublicUser = Depends(require_current_user),
+        access_service: ProjectAccessService = Depends(get_project_access_service),
     ) -> RenderResult:
         try:
+            _ensure_render_belongs_to_user(task_id, current_user.user_id, access_service)
             return agent.get_render_status(task_id)
+        except AuthorizationError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except httpx.HTTPError as exc:
@@ -195,9 +319,14 @@ def create_app() -> FastAPI:
         task_id: str,
         audio_id: str,
         agent: MusicCreationAgent = Depends(get_agent),
+        current_user: PublicUser = Depends(require_current_user),
+        access_service: ProjectAccessService = Depends(get_project_access_service),
     ) -> Response:
         try:
+            _ensure_render_belongs_to_user(task_id, current_user.user_id, access_service)
             render = agent.get_render_status(task_id)
+        except AuthorizationError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -248,3 +377,11 @@ def _safe_filename(name: str, *, fallback: str, extension: str) -> str:
 
 
 app = create_app()
+
+
+def _ensure_render_belongs_to_user(task_id: str, user_id: str, access_service: ProjectAccessService) -> None:
+    for project_summary in access_service.list_projects_for_user(user_id).projects:
+        project = access_service.ensure_project_for_user(user_id, project_summary.project_id)
+        if project.latest_render and project.latest_render.task_id == task_id:
+            return
+    raise AuthorizationError("You do not have access to this render task.")
