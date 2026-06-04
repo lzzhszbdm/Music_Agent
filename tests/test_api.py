@@ -5,11 +5,12 @@ from fastapi.testclient import TestClient
 import httpx
 
 from music_agent.agent import MusicCreationAgent
-from music_agent.api import create_app, get_agent, get_auth_service, get_project_access_service, get_store
+from music_agent.api import create_app, get_agent, get_auth_service, get_project_access_service, get_rate_limiter, get_store
 from music_agent.auth import generate_salt, hash_password
 from music_agent.config import Settings
 from music_agent.models import UserAccount
 from music_agent.providers.mock_provider import MockLLMProvider, MockMusicProvider
+from music_agent.rate_limit import MemoryRateLimiter
 from music_agent.providers.suno_api_io_provider import SunoApiIoProvider
 from music_agent.services import AuthService, ProjectAccessService
 from music_agent.store import InMemoryProjectStore
@@ -41,10 +42,12 @@ def build_test_client() -> tuple[TestClient, InMemoryProjectStore]:
         music_provider=MockMusicProvider(),
         store=store,
     )
+    limiter = MemoryRateLimiter()
     app.dependency_overrides[get_store] = lambda: store
     app.dependency_overrides[get_agent] = lambda: agent
-    app.dependency_overrides[get_auth_service] = lambda: AuthService(store)
+    app.dependency_overrides[get_auth_service] = lambda: AuthService(store, agent.settings)
     app.dependency_overrides[get_project_access_service] = lambda: ProjectAccessService(store)
+    app.dependency_overrides[get_rate_limiter] = lambda: limiter
     return TestClient(app), store
 
 
@@ -65,6 +68,14 @@ def test_health_endpoint() -> None:
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "ok"
+
+
+def test_ready_endpoint_in_mock_mode() -> None:
+    client, _ = build_test_client()
+    response = client.get("/ready")
+
+    assert response.status_code == 200
+    assert response.json()["ready"] is True
 
 
 def test_root_serves_frontend() -> None:
@@ -302,6 +313,31 @@ def test_download_audio_endpoint() -> None:
     assert response.status_code == 200
     assert response.content == b"fake-audio"
     assert "attachment; filename=" in response.headers["content-disposition"]
+
+
+def test_render_status_persists_latest_result_to_project() -> None:
+    client, store = build_test_client()
+    headers = login_headers(client)
+    created = client.post(
+        "/v1/compose",
+        headers=headers,
+        json={
+            "idea": "Make a hopeful Mandarin pop song",
+            "mode": "full_song",
+            "render": True,
+        },
+    )
+    project = created.json()["project"]
+    project_id = project["project_id"]
+    task_id = project["latest_render"]["task_id"]
+
+    response = client.get(f"/v1/renders/{task_id}", headers=headers)
+
+    assert response.status_code == 200
+    stored_project = store.get_project(project_id)
+    assert stored_project is not None
+    assert stored_project.latest_render is not None
+    assert stored_project.latest_render.task_id == task_id
 
 
 def test_render_status_returns_pending_when_suno_query_is_temporarily_unavailable() -> None:

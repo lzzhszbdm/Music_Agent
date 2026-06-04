@@ -38,6 +38,9 @@ class ProjectStore(Protocol):
     def delete_session(self, token_hash: str) -> None:
         ...
 
+    def ping(self) -> bool:
+        ...
+
 
 class InMemoryProjectStore:
     def __init__(self) -> None:
@@ -102,6 +105,9 @@ class InMemoryProjectStore:
     def delete_session(self, token_hash: str) -> None:
         with self._lock:
             self._sessions_by_hash.pop(token_hash, None)
+
+    def ping(self) -> bool:
+        return True
 
 
 class MySQLProjectStore:
@@ -289,6 +295,16 @@ class MySQLProjectStore:
             with connection.cursor() as cursor:
                 cursor.execute(sql, (token_hash,))
             connection.commit()
+
+    def ping(self) -> bool:
+        try:
+            with self._connect(include_database=True) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT 1")
+                    row = cursor.fetchone()
+            return bool(row)
+        except Exception:
+            return False
 
     def _connect(self, *, include_database: bool):
         kwargs = {

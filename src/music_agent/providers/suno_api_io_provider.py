@@ -5,6 +5,7 @@ from typing import Any
 
 import httpx
 
+from music_agent.http_utils import request_json_with_retry
 from music_agent.models import ArrangementPlan, RenderArtifact, RenderResult, RenderStatus, SongMode
 from music_agent.providers.base import MusicProvider
 
@@ -175,18 +176,17 @@ class SunoApiIoProvider(MusicProvider):
         return RenderStatus.pending
 
     def _request_json(self, method: str, path: str, **kwargs: Any) -> Any:
-        with httpx.Client(base_url=self._base_url, timeout=60.0) as client:
-            response = client.request(
-                method,
-                path,
-                headers={
-                    "Authorization": f"Bearer {self._api_key}",
-                    "Content-Type": "application/json",
-                },
-                **kwargs,
-            )
-            response.raise_for_status()
-            return response.json()
+        return request_json_with_retry(
+            provider="suno-api.io",
+            base_url=self._base_url,
+            method=method,
+            path=path,
+            headers={
+                "Authorization": f"Bearer {self._api_key}",
+                "Content-Type": "application/json",
+            },
+            **kwargs,
+        )
 
     def _transient_status_result(self, task_id: str, exc: Exception) -> RenderResult:
         return RenderResult(

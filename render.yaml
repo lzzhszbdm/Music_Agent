@@ -1,0 +1,66 @@
+services:
+  - type: web
+    name: music-agent
+    runtime: python
+    plan: starter
+    region: singapore
+    buildCommand: python -m pip install --upgrade pip && pip install -e .
+    startCommand: music-agent serve --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.11
+      - key: MUSIC_AGENT_ENVIRONMENT
+        value: production
+      - key: MUSIC_AGENT_USE_MOCKS
+        value: "false"
+      - key: MUSIC_AGENT_STORE_BACKEND
+        value: mysql
+      - key: MUSIC_AGENT_SESSION_TTL_HOURS
+        value: "168"
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-5.1
+      - key: SUNO_API_KEY
+        sync: false
+      - key: SUNO_BASE_URL
+        value: https://www.suno-api.io
+      - key: MYSQL_HOST
+        fromService:
+          type: pserv
+          name: music-agent-mysql
+          property: host
+      - key: MYSQL_PORT
+        value: "3306"
+      - key: MYSQL_USER
+        value: music_agent
+      - key: MYSQL_PASSWORD
+        sync: false
+      - key: MYSQL_DATABASE
+        value: music_agent
+      - key: MUSIC_AGENT_BOOTSTRAP_USERS
+        sync: false
+      - key: SENTRY_DSN
+        sync: false
+
+  - type: pserv
+    name: music-agent-mysql
+    runtime: image
+    image:
+      url: mysql:8.0
+    plan: starter
+    region: singapore
+    disk:
+      name: mysql-data
+      mountPath: /var/lib/mysql
+      sizeGB: 10
+    envVars:
+      - key: MYSQL_DATABASE
+        value: music_agent
+      - key: MYSQL_USER
+        value: music_agent
+      - key: MYSQL_PASSWORD
+        sync: false
+      - key: MYSQL_ROOT_PASSWORD
+        sync: false

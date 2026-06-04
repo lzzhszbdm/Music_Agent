@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import json
-from typing import Any
 
-import httpx
-
+from music_agent.http_utils import request_json_with_retry
 from music_agent.providers.base import LLMProvider, T
 
 
@@ -32,7 +30,7 @@ class OpenAIResponsesProvider(LLMProvider):
         else:
             try:
                 text = self._generate_with_responses(instructions=instructions, user_prompt=user_prompt)
-            except (httpx.HTTPStatusError, ValueError):
+            except Exception:
                 text = self._generate_with_chat_completions(instructions=instructions, user_prompt=user_prompt)
 
         parsed = json.loads(self._normalize_json_text(text))
@@ -66,19 +64,18 @@ class OpenAIResponsesProvider(LLMProvider):
         response = self._request_json("POST", "/chat/completions", json=payload)
         return self._extract_chat_completions_text(response)
 
-    def _request_json(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
-        with httpx.Client(base_url=self._base_url, timeout=60.0) as client:
-            response = client.request(
-                method,
-                path,
-                headers={
-                    "Authorization": f"Bearer {self._api_key}",
-                    "Content-Type": "application/json",
-                },
-                **kwargs,
-            )
-            response.raise_for_status()
-            return response.json()
+    def _request_json(self, method: str, path: str, **kwargs):
+        return request_json_with_retry(
+            provider="OpenAI",
+            base_url=self._base_url,
+            method=method,
+            path=path,
+            headers={
+                "Authorization": f"Bearer {self._api_key}",
+                "Content-Type": "application/json",
+            },
+            **kwargs,
+        )
 
     def _extract_responses_text(self, payload: dict[str, Any]) -> str:
         output_text = payload.get("output_text")

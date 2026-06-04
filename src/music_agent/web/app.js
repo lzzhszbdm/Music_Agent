@@ -6,6 +6,7 @@ const state = {
   authToken: localStorage.getItem("musicAgentToken") || "",
   currentUser: null,
   projectLibrary: [],
+  renderPollTimer: null,
 };
 
 const elements = {
@@ -140,7 +141,22 @@ async function apiRequest(url, options = {}) {
 function clearAuthState() {
   state.authToken = "";
   state.currentUser = null;
+  stopRenderPolling();
   localStorage.removeItem("musicAgentToken");
+}
+
+function stopRenderPolling() {
+  if (state.renderPollTimer) {
+    window.clearTimeout(state.renderPollTimer);
+    state.renderPollTimer = null;
+  }
+}
+
+function scheduleRenderPolling(delayMs = 6000) {
+  stopRenderPolling();
+  state.renderPollTimer = window.setTimeout(() => {
+    pollRender({ silent: true }).catch((error) => setMessage(error.message, "error"));
+  }, delayMs);
 }
 
 function saveAuthToken(token) {
@@ -626,6 +642,11 @@ function renderProject(project) {
   renderLyrics(project.lyrics);
   renderArrangement(project.arrangement, project.spec);
   renderArtifacts(render);
+  if (render?.status === "PENDING") {
+    scheduleRenderPolling();
+  } else {
+    stopRenderPolling();
+  }
 
   if (artifact?.audio_id) {
     document.getElementById("extend-audio-id").placeholder = artifact.audio_id;
@@ -905,7 +926,8 @@ async function handleReplace(event) {
   }
 }
 
-async function pollRender() {
+async function pollRender(options = {}) {
+  const { silent = false } = options;
   try {
     requireAuth();
     const taskId = state.project?.latest_render?.task_id;
@@ -913,18 +935,25 @@ async function pollRender() {
       throw new Error("当前项目还没有可轮询的渲染任务。");
     }
 
-    setMessage("正在刷新渲染状态。", "loading");
+    if (!silent) {
+      setMessage("正在刷新渲染状态。", "loading");
+    }
     const render = await apiRequest(`/v1/renders/${taskId}`);
     state.project.latest_render = render;
     renderProject(state.project);
 
     if (render.raw_response?.message) {
-      setMessage(render.raw_response.message, "error");
+      if (!silent) {
+        setMessage(render.raw_response.message, "error");
+      }
       return;
     }
 
-    setMessage(`状态已刷新：${render.status}`, "success");
+    if (!silent) {
+      setMessage(`状态已刷新：${render.status}`, "success");
+    }
   } catch (error) {
+    stopRenderPolling();
     setMessage(error.message, "error");
   }
 }

@@ -15,6 +15,7 @@ from music_agent.models import (
     PlanningResponse,
     ProjectRenderRequest,
     RenderResult,
+    RenderStatus,
     RevisionRequest,
     ScoreDraft,
     SectionReplaceRequest,
@@ -178,6 +179,16 @@ class MusicCreationAgent:
 
     def get_render_status(self, task_id: str) -> RenderResult:
         return self.music_provider.get_render_status(task_id)
+
+    def sync_render_status(self, project_id: str, latest_status: RenderResult) -> CompositionProject:
+        project = self.store.get_project(project_id)
+        if not project:
+            raise KeyError(project_id)
+
+        project.latest_render = self._merge_render_result(project.latest_render, latest_status)
+        project.touch()
+        self.store.save_project(project)
+        return project
 
     def render_project(self, project_id: str, request: ProjectRenderRequest) -> CompositionResponse:
         project = self.store.get_project(project_id)
@@ -378,3 +389,19 @@ class MusicCreationAgent:
             section_name = section.label.value.replace("_", "-").title()
             chunks.append(f"[{section_name}]\n{section.text}")
         return "\n\n".join(chunks)
+
+    @staticmethod
+    def _merge_render_result(previous: RenderResult | None, latest: RenderResult) -> RenderResult:
+        recoverable_pending = (
+            latest.status == RenderStatus.pending
+            and not latest.artifacts
+            and bool(latest.raw_response.get("_recoverable"))
+        )
+        if not previous or not recoverable_pending:
+            return latest
+
+        merged = previous.model_copy(deep=True)
+        merged.status = latest.status
+        merged.provider = latest.provider or merged.provider
+        merged.raw_response = {**merged.raw_response, **latest.raw_response}
+        return merged
